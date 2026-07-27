@@ -7,6 +7,7 @@ use App\Models\AccountUser;
 use App\Models\Plan;
 use App\Models\Product;
 use App\Models\Role;
+use App\Models\ShopifyCollection;
 use App\Models\ShopifyStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -54,6 +55,102 @@ class PlanFeatureAccessTest extends TestCase
         ]);
 
         $response->assertForbidden();
+    }
+
+    public function test_product_generation_is_forbidden_when_plan_feature_is_unchecked(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount(features: [], permissions: ['stores.manage']);
+        $product = Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'shopify_product_id' => 'gid://shopify/Product/generate-locked',
+            'title' => 'Locked Product',
+        ]);
+
+        $this->actingAs($user)->postJson("/products/{$product->id}/generate-content", [
+            'base_title' => 'Locked Product',
+            'base_description' => 'Content that must not reach the AI provider.',
+            'description_style' => 'balanced',
+        ])->assertForbidden();
+
+        $this->assertNull($product->fresh()->generated_description);
+    }
+
+    public function test_collection_push_is_forbidden_when_plan_feature_is_unchecked(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount(features: [], permissions: ['stores.manage']);
+        Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'Catalog marker',
+        ]);
+        $collection = ShopifyCollection::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'shopify_collection_id' => 'gid://shopify/Collection/123',
+            'title' => 'Rings',
+        ]);
+
+        $this->actingAs($user)->postJson("/collections/{$collection->id}/push-content", [
+            'generated_description' => '<p>Locked content.</p>',
+        ])->assertForbidden();
+
+        $this->assertNull($collection->fresh()->generated_description);
+    }
+
+    public function test_collection_generation_is_forbidden_when_plan_feature_is_unchecked(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount(features: [], permissions: ['stores.manage']);
+        Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'Catalog marker',
+        ]);
+        $collection = ShopifyCollection::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'shopify_collection_id' => 'gid://shopify/Collection/generate-locked',
+            'title' => 'Locked Collection',
+        ]);
+
+        $this->actingAs($user)->postJson("/collections/{$collection->id}/generate-content", [
+            'collection_brief' => 'Must not reach the AI provider.',
+            'description_style' => 'balanced',
+        ])->assertForbidden();
+
+        $this->assertNull($collection->fresh()->generated_description);
+    }
+
+    public function test_ai_visibility_mutation_is_forbidden_when_plan_feature_is_unchecked(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount(features: [], permissions: ['stores.view']);
+        Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'Catalog marker',
+        ]);
+
+        $this->actingAs($user)->post('/ai-visibility/reports', [
+            'shopify_store_id' => $store->id,
+        ])->assertForbidden();
+
+        $this->assertDatabaseCount('aeo_geo_visibility_reports', 0);
+    }
+
+    public function test_keyword_tracking_mutation_is_forbidden_when_plan_feature_is_unchecked(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount(features: [], permissions: ['stores.view']);
+        Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'Catalog marker',
+        ]);
+
+        $this->actingAs($user)->post('/tracked-keywords', [
+            'keyword' => 'locked keyword',
+        ])->assertForbidden();
+
+        $this->assertDatabaseCount('tracked_keywords', 0);
     }
 
     private function makeCustomerAccount(array $features, array $permissions = ['stores.view', 'stores.manage', 'stores.sync']): array

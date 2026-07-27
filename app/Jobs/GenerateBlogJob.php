@@ -6,6 +6,7 @@ use App\Jobs\Concerns\HasAiQueueDefaults;
 use App\Models\BlogTopic;
 use App\Models\User;
 use App\Services\BlogGenerationService;
+use App\Services\CommercialAccessService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -22,11 +23,18 @@ class GenerateBlogJob implements ShouldQueue
         $this->onQueue('ai');
     }
 
-    public function handle(BlogGenerationService $blogs): void
+    public function handle(BlogGenerationService $blogs, CommercialAccessService $access): void
     {
+        $topic = BlogTopic::query()->findOrFail($this->topicId);
+        $user = $this->userId ? User::query()->findOrFail($this->userId) : null;
+
+        if ($user) {
+            $access->authorize($user, $topic, 'blogs.edit', 'blogs', true);
+        }
+
         $blog = $blogs->generateFromTopic(
-            BlogTopic::query()->findOrFail($this->topicId),
-            $this->userId ? User::query()->find($this->userId) : null,
+            $topic,
+            $user,
         );
 
         if ($blog->generation_status === 'failed') {

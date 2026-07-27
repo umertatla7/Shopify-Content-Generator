@@ -10,6 +10,7 @@ use App\Models\User;
 use App\Notifications\NewShopifySignupNotification;
 use App\Services\AccountProvisioningService;
 use App\Services\Shopify\ShopifyService;
+use App\Services\Shopify\ShopifyBillingService;
 use App\Support\ShopifyContext;
 use App\Support\ShopifySessionToken;
 use Illuminate\Contracts\View\View;
@@ -104,6 +105,7 @@ class ShopifyInstallController extends Controller
         ShopifyService $shopify,
         ShopifyContext $shopifyContext,
         ShopifySessionToken $sessionToken,
+        ShopifyBillingService $billing,
     ): RedirectResponse {
         $shopifyContext->remember($request);
 
@@ -176,6 +178,15 @@ class ShopifyInstallController extends Controller
             'user_agent_hash' => hash('sha256', (string) $request->userAgent()),
             'expires_at' => $expiresAt,
         ]);
+
+        if ($account->subscriptions()->whereIn('status', ['active', 'trialing', 'pending'])->exists()) {
+            try {
+                $billing->syncAccountSubscription($account, $store);
+            } catch (RuntimeException) {
+                $billing->markEntitlementVerificationFailed($account, $store);
+                $request->session()->flash('billing_reconciliation_error', 'Shopify billing could not be verified. Paid features stay locked until billing reconnects.');
+            }
+        }
 
         $destination = $this->shouldShowOnboarding($store, [
             'created_user' => false,

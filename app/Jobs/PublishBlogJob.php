@@ -6,6 +6,7 @@ use App\Jobs\Concerns\HasShopifyQueueDefaults;
 use App\Models\Blog;
 use App\Models\User;
 use App\Services\BlogPublishingService;
+use App\Services\CommercialAccessService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -26,13 +27,16 @@ class PublishBlogJob implements ShouldBeUnique, ShouldQueue
         $this->onQueue('shopify');
     }
 
-    public function handle(BlogPublishingService $publisher): void
+    public function handle(BlogPublishingService $publisher, CommercialAccessService $access): void
     {
-        $publisher->publish(
-            Blog::query()->with('store.credential')->findOrFail($this->blogId),
-            $this->userId ? User::query()->find($this->userId) : null,
-            true,
-        );
+        $blog = Blog::query()->with('store.credential')->findOrFail($this->blogId);
+        $user = $this->userId ? User::query()->findOrFail($this->userId) : null;
+
+        if ($user) {
+            $access->authorize($user, $blog, 'blogs.publish', 'blogs', true);
+        }
+
+        $publisher->publish($blog, $user, true);
     }
 
     public function uniqueId(): string

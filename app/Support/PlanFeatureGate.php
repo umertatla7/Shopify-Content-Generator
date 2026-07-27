@@ -4,6 +4,7 @@ namespace App\Support;
 
 use App\Models\Account;
 use App\Models\Plan;
+use App\Services\Shopify\ShopifyBillingService;
 
 class PlanFeatureGate
 {
@@ -151,6 +152,10 @@ class PlanFeatureGate
         }
 
         $plan = Plan::query()->where('key', $account->plan_key)->first();
+
+        if (! $plan || ! app(ShopifyBillingService::class)->hasVerifiedEntitlement($account, $plan)) {
+            return [];
+        }
 
         return array_values(array_filter($plan?->features ?? []));
     }

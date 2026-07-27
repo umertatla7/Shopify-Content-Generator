@@ -391,5 +391,13 @@ class SearchConsoleController extends Controller
     private function authorizeRankTracking(Request $request): void
     {
         abort_unless($request->user()?->hasAccountPermission('stores.view'), 403);
+
+        if (! $request->routeIs('rank-tracking.index')) {
+            abort_unless(
+                PlanFeatureGate::moduleAccess($request->user()->currentAccount)['rank_tracking'],
+                403,
+                'Upgrade your Shopify plan to use Keyword Tracking.'
+            );
+        }
     }
 }

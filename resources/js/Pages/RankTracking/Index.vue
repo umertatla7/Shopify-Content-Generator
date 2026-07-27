@@ -66,6 +66,9 @@ const statCards = computed(() => [
 const formatNumber = (value) => new Intl.NumberFormat().format(Number(value ?? 0));
 const formatDate = (value) => value ? new Date(`${value}T00:00:00`).toLocaleDateString() : 'Not synced';
 const formatDateTime = (value) => value ? new Date(value).toLocaleString() : 'Not synced';
+const paginationLabel = (label) => String(label || '')
+    .replace('&laquo;', '\u2039')
+    .replace('&raquo;', '\u203a');
 const shortUrl = (url) => {
     if (!url) return 'No page';
 
@@ -455,8 +458,9 @@ const removeKeyword = (keyword) => {
                                 link.active ? 'border-teal-700 bg-teal-700 text-white' : 'border-zinc-200 text-zinc-700',
                                 !link.url ? 'pointer-events-none opacity-40' : ''
                             ]"
-                            v-html="link.label"
-                        />
+                        >
+                            {{ paginationLabel(link.label) }}
+                        </Link>
                     </div>
                 </div>
 

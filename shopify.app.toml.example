@@ -14,5 +14,5 @@ compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"
 uri = "https://app.growshophigh.com/api/webhooks/shopify"
 
 [[webhooks.subscriptions]]
-topics = ["app/uninstalled"]
+topics = ["app/uninstalled", "app_subscriptions/update"]
 uri = "https://app.growshophigh.com/api/webhooks/shopify"

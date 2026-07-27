@@ -40,6 +40,44 @@ class ShopifyStoreSecurityTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_temporary_shopify_failure_does_not_disconnect_a_new_manual_store(): void
+    {
+        config()->set('services.shopify.manual_connection_mode', true);
+        Http::fake([
+            'https://acme.myshopify.com/admin/api/2026-04/graphql.json' => Http::response([], 503),
+        ]);
+
+        $user = $this->storeManager();
+
+        $this->actingAs($user)->post('/stores', $this->manualStorePayload('acme.myshopify.com'))
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('shopify_stores', [
+            'account_id' => $user->current_account_id,
+            'shop_domain' => 'acme.myshopify.com',
+            'status' => 'pending',
+        ]);
+    }
+
+    public function test_shopify_authentication_failure_marks_manual_store_reconnect_required(): void
+    {
+        config()->set('services.shopify.manual_connection_mode', true);
+        Http::fake([
+            'https://acme.myshopify.com/admin/api/2026-04/graphql.json' => Http::response([], 401),
+        ]);
+
+        $user = $this->storeManager();
+
+        $this->actingAs($user)->post('/stores', $this->manualStorePayload('acme.myshopify.com'))
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('shopify_stores', [
+            'account_id' => $user->current_account_id,
+            'shop_domain' => 'acme.myshopify.com',
+            'status' => 'reconnect_required',
+        ]);
+    }
+
     public function test_store_audit_uses_the_verified_shop_domain_instead_of_a_saved_arbitrary_url(): void
     {
         config()->set('services.ai.provider', 'stub');

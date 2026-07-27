@@ -5,6 +5,8 @@ namespace App\Jobs;
 use App\Jobs\Concerns\HasShopifyQueueDefaults;
 use App\Models\ShopifyStore;
 use App\Models\ShopifySyncLog;
+use App\Models\User;
+use App\Services\CommercialAccessService;
 use App\Services\Shopify\ShopifySyncService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldBeUnique;
@@ -21,15 +23,19 @@ class SyncShopifyStoreJob implements ShouldBeUnique, ShouldQueue
 
     public int $uniqueFor = 900;
 
-    public function __construct(public int $storeId, public ?int $syncLogId = null)
+    public function __construct(public int $storeId, public ?int $syncLogId = null, public ?int $userId = null)
     {
         $this->onQueue('shopify');
     }
 
-    public function handle(ShopifySyncService $sync): void
+    public function handle(ShopifySyncService $sync, CommercialAccessService $access): void
     {
         $store = ShopifyStore::query()->with('credential')->findOrFail($this->storeId);
         $log = $this->syncLogId ? ShopifySyncLog::query()->find($this->syncLogId) : null;
+
+        if ($this->userId) {
+            $access->authorize(User::query()->findOrFail($this->userId), $store, 'stores.sync');
+        }
 
         $sync->syncStore($store, $log, true);
     }

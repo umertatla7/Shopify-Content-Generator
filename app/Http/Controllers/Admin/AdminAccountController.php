@@ -12,6 +12,7 @@ use App\Models\SupportTicket;
 use App\Models\UsageLog;
 use App\Models\User;
 use App\Services\AICostService;
+use App\Services\Shopify\ShopifyReconnectRequiredException;
 use App\Services\Shopify\ShopifyService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -421,9 +422,13 @@ class AdminAccountController extends Controller
                 'last_validated_at' => now(),
                 'validation_error' => null,
             ]);
+        } catch (ShopifyReconnectRequiredException $exception) {
+            $store->update([
+                'status' => $validated['status'] === 'inactive' ? 'inactive' : 'reconnect_required',
+                'validation_error' => $exception->getMessage(),
+            ]);
         } catch (Throwable $exception) {
             $store->update([
-                'status' => $validated['status'] === 'inactive' ? 'inactive' : 'disconnected',
                 'validation_error' => $exception->getMessage(),
             ]);
         }
@@ -475,9 +480,13 @@ class AdminAccountController extends Controller
                     'last_validated_at' => now(),
                     'validation_error' => null,
                 ]);
+            } catch (ShopifyReconnectRequiredException $exception) {
+                $store->update([
+                    'status' => 'reconnect_required',
+                    'validation_error' => $exception->getMessage(),
+                ]);
             } catch (Throwable $exception) {
                 $store->update([
-                    'status' => 'disconnected',
                     'validation_error' => $exception->getMessage(),
                 ]);
             }

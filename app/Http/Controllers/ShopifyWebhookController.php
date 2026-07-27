@@ -6,6 +6,7 @@ use App\Models\ActivityLog;
 use App\Models\ShopifyStore;
 use App\Models\ShopifyWebhookDelivery;
 use App\Models\User;
+use App\Services\Shopify\ShopifyBillingService;
 use Illuminate\Database\QueryException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -15,7 +16,7 @@ use Throwable;
 
 class ShopifyWebhookController extends Controller
 {
-    public function handle(Request $request): JsonResponse
+    public function handle(Request $request, ShopifyBillingService $billing): JsonResponse
     {
         $topic = strtolower(trim((string) $request->header('X-Shopify-Topic')));
         $shop = strtolower(trim((string) $request->header('X-Shopify-Shop-Domain')));
@@ -28,8 +29,9 @@ class ShopifyWebhookController extends Controller
         }
 
         try {
-            $delivery = ShopifyWebhookDelivery::query()->create([
+            $delivery = ShopifyWebhookDelivery::query()->firstOrCreate([
                 'webhook_id' => $webhookId,
+            ], [
                 'topic' => $topic,
                 'shop_domain' => $shop,
                 'payload_hash' => hash('sha256', $request->getContent()),
@@ -43,8 +45,29 @@ class ShopifyWebhookController extends Controller
             throw $exception;
         }
 
+        if (! $delivery->wasRecentlyCreated) {
+            if ($delivery->topic !== $topic || $delivery->shop_domain !== $shop || ! hash_equals($delivery->payload_hash, hash('sha256', $request->getContent()))) {
+                abort(409, 'Webhook delivery identity does not match its original payload.');
+            }
+
+            if ($delivery->status === 'processed') {
+                return response()->json(['status' => 'already_processed']);
+            }
+
+            if ($delivery->status === 'processing' && $delivery->updated_at?->greaterThan(now()->subMinutes(5))) {
+                return response()->json(['status' => 'processing']);
+            }
+
+            $delivery->update([
+                'status' => 'processing',
+                'error_message' => null,
+                'processed_at' => null,
+            ]);
+        }
+
         try {
-            $this->process($topic, $shop);
+            $payload = json_decode($request->getContent(), true, flags: JSON_THROW_ON_ERROR);
+            $this->process($topic, $shop, is_array($payload) ? $payload : [], $billing);
             $delivery->update([
                 'status' => 'processed',
                 'processed_at' => now(),
@@ -52,8 +75,8 @@ class ShopifyWebhookController extends Controller
         } catch (Throwable $exception) {
             $delivery->update([
                 'status' => 'failed',
-                'error_message' => Str::limit($exception->getMessage(), 2000),
-                'processed_at' => now(),
+                'error_message' => Str::limit('Webhook processing failed ('.class_basename($exception).').', 2000),
+                'processed_at' => null,
             ]);
 
             throw $exception;
@@ -62,7 +85,7 @@ class ShopifyWebhookController extends Controller
         return response()->json(['status' => 'processed']);
     }
 
-    private function process(string $topic, string $shop): void
+    private function process(string $topic, string $shop, array $payload, ShopifyBillingService $billing): void
     {
         if (in_array($topic, ['customers/data_request', 'customers/redact'], true)) {
             // This app does not request or persist Shopify customer records.
@@ -75,8 +98,15 @@ class ShopifyWebhookController extends Controller
             return;
         }
 
+        $payloadShop = strtolower(trim((string) ($payload['shop_domain'] ?? '')));
+
+        if ($payloadShop !== '' && $payloadShop !== $shop) {
+            abort(409, 'Webhook shop does not match its signed delivery context.');
+        }
+
         if ($topic === 'app/uninstalled') {
-            DB::transaction(function () use ($store): void {
+            DB::transaction(function () use ($store, $billing): void {
+                $billing->revokeStoreEntitlement($store);
                 $store->credential()->delete();
                 $store->update([
                     'status' => 'disconnected',
@@ -87,6 +117,18 @@ class ShopifyWebhookController extends Controller
                     ],
                 ]);
             });
+
+            return;
+        }
+
+        if ($topic === 'app_subscriptions/update') {
+            $subscription = $payload['app_subscription'] ?? null;
+
+            if (! is_array($subscription)) {
+                throw new \RuntimeException('Shopify sent an invalid subscription update payload.');
+            }
+
+            $billing->applySubscriptionUpdate($store, $subscription);
 
             return;
         }
@@ -124,6 +166,7 @@ class ShopifyWebhookController extends Controller
             'customers/data_request',
             'customers/redact',
             'shop/redact',
+            'app_subscriptions/update',
         ];
     }
 

@@ -118,6 +118,12 @@ class PlanLimitService
                 ->where('metadata->action', 'product_content_generation')
                 ->whereBetween('created_at', [$bounds['start'], $bounds['end']])
                 ->count(),
+            'collection_descriptions' => UsageLog::query()
+                ->where('account_id', $account->id)
+                ->where('type', 'credit_usage')
+                ->where('metadata->action', 'collection_content_generation')
+                ->whereBetween('created_at', [$bounds['start'], $bounds['end']])
+                ->count(),
             'blogs' => UsageLog::query()
                 ->where('account_id', $account->id)
                 ->where('type', 'credit_usage')
@@ -165,6 +171,12 @@ class PlanLimitService
                 'label' => 'Product descriptions',
                 'noun' => 'product description generations',
                 'limit_field' => 'product_description_limit',
+                'period' => 'month',
+            ],
+            'collection_descriptions' => [
+                'label' => 'Collection descriptions',
+                'noun' => 'collection description generations',
+                'limit_field' => 'collection_description_limit',
                 'period' => 'month',
             ],
             'blogs' => [

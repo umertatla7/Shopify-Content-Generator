@@ -6,6 +6,8 @@ use App\Jobs\Concerns\HasAiQueueDefaults;
 use App\Models\ShopifyStore;
 use App\Models\User;
 use App\Services\StoreAnalysisService;
+use App\Services\CommercialAccessService;
+use App\Services\PlanLimitService;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -22,11 +24,16 @@ class AnalyzeStoreJob implements ShouldQueue
         $this->onQueue('ai');
     }
 
-    public function handle(StoreAnalysisService $analysis): void
+    public function handle(StoreAnalysisService $analysis, CommercialAccessService $access, PlanLimitService $limits): void
     {
-        $analysis->analyze(
-            ShopifyStore::query()->findOrFail($this->storeId),
-            $this->userId ? User::query()->find($this->userId) : null,
-        );
+        $store = ShopifyStore::query()->findOrFail($this->storeId);
+        $user = $this->userId ? User::query()->findOrFail($this->userId) : null;
+
+        if ($user) {
+            $account = $access->authorize($user, $store, 'analysis.run', 'store_audit', true);
+            $limits->ensureWithinLimit($account, 'seo_reports');
+        }
+
+        $analysis->analyze($store, $user);
     }
 }

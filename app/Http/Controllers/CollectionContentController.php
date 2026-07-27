@@ -5,8 +5,9 @@ namespace App\Http\Controllers;
 use App\Models\ActivityLog;
 use App\Models\ShopifyCollection;
 use App\Services\CollectionContentService;
+use App\Services\CommercialAccessService;
+use App\Services\PlanLimitService;
 use App\Services\Shopify\ShopifyService;
-use App\Support\PlanFeatureGate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -14,9 +15,9 @@ use Throwable;
 
 class CollectionContentController extends Controller
 {
-    public function generate(Request $request, ShopifyCollection $collection, CollectionContentService $content): JsonResponse
+    public function generate(Request $request, ShopifyCollection $collection, CollectionContentService $content, CommercialAccessService $access, PlanLimitService $limits): JsonResponse
     {
-        $this->authorizeCollection($request, $collection);
+        $account = $access->authorize($request->user(), $collection, 'stores.manage', 'collections', true);
 
         $validated = $request->validate([
             'collection_brief' => ['nullable', 'string', 'max:5000'],
@@ -24,6 +25,7 @@ class CollectionContentController extends Controller
         ]);
 
         try {
+            $limits->ensureWithinLimit($account, 'collection_descriptions');
             $previous = $collection->only(['generated_description', 'generated_meta_title', 'generated_meta_description']);
             $collection = $content->generate($collection, $validated, $request->user());
             $this->activity($request, $collection, 'collection.description.generated', 'success', "Generated collection description for {$collection->title}.", $previous, $collection->only(['generated_description', 'generated_meta_title', 'generated_meta_description']));
@@ -39,9 +41,9 @@ class CollectionContentController extends Controller
         ]);
     }
 
-    public function push(Request $request, ShopifyCollection $collection, ShopifyService $shopify): JsonResponse
+    public function push(Request $request, ShopifyCollection $collection, ShopifyService $shopify, CommercialAccessService $access): JsonResponse
     {
-        $this->authorizeCollection($request, $collection);
+        $access->authorize($request->user(), $collection, 'stores.manage', 'collections', true);
 
         $validated = $request->validate([
             'generated_description' => ['required', 'string', 'max:30000'],
@@ -98,13 +100,6 @@ class CollectionContentController extends Controller
             'message' => 'Collection pushed to Shopify.',
             'collection' => $this->payload($collection->refresh()),
         ]);
-    }
-
-    private function authorizeCollection(Request $request, ShopifyCollection $collection): void
-    {
-        abort_unless($collection->account_id === $request->user()->current_account_id, 403);
-        abort_unless($request->user()->hasAccountPermission('stores.manage'), 403);
-        abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)['collections'], 403);
     }
 
     private function payload(ShopifyCollection $collection): array

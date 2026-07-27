@@ -12,10 +12,9 @@ use App\Models\Blog;
 use App\Models\BlogTopic;
 use App\Models\Product;
 use App\Models\ShopifyStore;
-use App\Models\StoreAnalysis;
 use App\Services\CreditService;
+use App\Services\CommercialAccessService;
 use App\Services\PlanLimitService;
-use App\Support\CatalogAccess;
 use App\Support\PlanFeatureGate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -23,6 +22,8 @@ use RuntimeException;
 
 class WorkspaceController extends Controller
 {
+    public function __construct(private readonly CommercialAccessService $access) {}
+
     public function me(Request $request): JsonResponse
     {
         return response()->json($request->user()->load('currentAccount'));
@@ -55,20 +56,18 @@ class WorkspaceController extends Controller
 
     public function syncStore(Request $request, ShopifyStore $store): JsonResponse
     {
-        abort_unless($request->user()->can('sync', $store), 403);
-        SyncShopifyStoreJob::dispatch($store->id);
+        $this->access->authorize($request->user(), $store, 'stores.sync');
+        SyncShopifyStoreJob::dispatch($store->id, null, $request->user()->id);
 
         return response()->json(['status' => 'queued']);
     }
 
     public function analyzeStore(Request $request, ShopifyStore $store, PlanLimitService $limits): JsonResponse
     {
-        abort_unless($request->user()->can('create', StoreAnalysis::class), 403);
-        abort_unless($request->user()->can('view', $store), 403);
-        $this->requireModuleAndCatalog($request, 'store_audit');
+        $account = $this->access->authorize($request->user(), $store, 'analysis.run', 'store_audit', true);
 
         try {
-            $limits->ensureWithinLimit($request->user()->currentAccount, 'seo_reports');
+            $limits->ensureWithinLimit($account, 'seo_reports');
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
@@ -80,9 +79,7 @@ class WorkspaceController extends Controller
 
     public function generateTopics(Request $request, ShopifyStore $store, PlanLimitService $limits, CreditService $credits): JsonResponse
     {
-        abort_unless($request->user()->can('create', BlogTopic::class), 403);
-        abort_unless($request->user()->can('view', $store), 403);
-        $this->requireModuleAndCatalog($request, 'topics');
+        $account = $this->access->authorize($request->user(), $store, 'topics.manage', 'topics', true);
 
         $options = $request->validate([
             'count' => ['required', 'integer', 'min:1', 'max:25'],
@@ -95,8 +92,8 @@ class WorkspaceController extends Controller
         ]);
 
         try {
-            $limits->ensureWithinLimit($request->user()->currentAccount, 'topics', (int) $options['count']);
-            $credits->ensure($request->user()->currentAccount, $credits->topicGenerationCost((int) $options['count']), 'topic generation');
+            $limits->ensureWithinLimit($account, 'topics', (int) $options['count']);
+            $credits->ensure($account, $credits->topicGenerationCost((int) $options['count']), 'topic generation');
         } catch (RuntimeException $exception) {
             return response()->json(['message' => $exception->getMessage()], 422);
         }
@@ -120,8 +117,7 @@ class WorkspaceController extends Controller
 
     public function generateBlog(Request $request, BlogTopic $topic): JsonResponse
     {
-        abort_unless($request->user()->can('approve', $topic), 403);
-        $this->requireModuleAndCatalog($request, 'blogs');
+        $this->access->authorize($request->user(), $topic, 'blogs.edit', 'blogs', true);
         GenerateBlogJob::dispatch($topic->id, $request->user()->id);
 
         return response()->json(['status' => 'queued']);
@@ -129,16 +125,10 @@ class WorkspaceController extends Controller
 
     public function publishBlog(Request $request, Blog $blog): JsonResponse
     {
-        abort_unless($request->user()->can('publish', $blog), 403);
-        $this->requireModuleAndCatalog($request, 'blogs');
+        $this->access->authorize($request->user(), $blog, 'blogs.publish', 'blogs', true);
         PublishBlogJob::dispatch($blog->id, $request->user()->id);
 
         return response()->json(['status' => 'queued']);
     }
 
-    private function requireModuleAndCatalog(Request $request, string $module): void
-    {
-        abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)[$module] ?? false, 403);
-        abort_unless(CatalogAccess::hasSyncedCatalog($request->user()->current_account_id), 409, 'Sync the Shopify catalog first.');
-    }
 }

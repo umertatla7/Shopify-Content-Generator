@@ -73,6 +73,7 @@ class BillingControllerTest extends TestCase
             'provider' => 'shopify',
             'external_id' => 'gid://shopify/AppSubscription/1',
             'provider_plan_handle' => 'growth',
+            'provider_line_item_id' => 'gid://shopify/AppSubscriptionLineItem/1',
             'status' => Subscription::STATUS_ACTIVE,
             'amount' => 29,
             'currency' => 'USD',
@@ -101,6 +102,7 @@ class BillingControllerTest extends TestCase
             'provider' => 'shopify',
             'external_id' => 'gid://shopify/AppSubscription/1',
             'provider_plan_handle' => 'growth',
+            'provider_line_item_id' => 'gid://shopify/AppSubscriptionLineItem/1',
             'status' => Subscription::STATUS_PENDING,
             'amount' => 29,
             'currency' => 'USD',
@@ -140,6 +142,7 @@ class BillingControllerTest extends TestCase
             'provider' => 'shopify',
             'external_id' => 'gid://shopify/AppSubscription/1',
             'provider_plan_handle' => 'growth',
+            'provider_line_item_id' => 'gid://shopify/AppSubscriptionLineItem/1',
             'status' => Subscription::STATUS_PENDING,
             'amount' => 29,
             'currency' => 'USD',
@@ -156,10 +159,13 @@ class BillingControllerTest extends TestCase
                             'status' => 'ACTIVE',
                             'test' => true,
                             'trialDays' => 14,
-                            'createdAt' => '2026-07-09T00:00:00Z',
-                            'currentPeriodEnd' => '2026-08-09T00:00:00Z',
+                            'createdAt' => now()->subDay()->toIso8601String(),
+                            'currentPeriodEnd' => now()->addMonth()->toIso8601String(),
                             'returnUrl' => 'https://portal.test/billing/confirm?plan=growth',
-                            'lineItems' => [['id' => 'gid://shopify/AppSubscriptionLineItem/1']],
+                            'lineItems' => [[
+                                'id' => 'gid://shopify/AppSubscriptionLineItem/1',
+                                'plan' => ['pricingDetails' => ['price' => ['amount' => 29, 'currencyCode' => 'USD']]],
+                            ]],
                         ]],
                     ],
                 ],
@@ -239,6 +245,72 @@ class BillingControllerTest extends TestCase
             'external_id' => 'gid://shopify/AppSubscription/1',
             'plan_id' => $growth->id,
         ]);
+    }
+
+    public function test_growth_query_cannot_grant_paid_access_without_a_shopify_subscription(): void
+    {
+        [$user] = $this->memberWithBillingStore();
+        $this->plan('free', 0, 'free', 0);
+        $this->plan('growth', 29, 'growth', 14);
+
+        Http::fake([
+            'https://acme.myshopify.com/admin/api/2026-04/graphql.json' => Http::response([
+                'data' => ['currentAppInstallation' => ['activeSubscriptions' => []]],
+            ]),
+        ]);
+
+        $this->actingAs($user)->get('/billing/confirm?plan=growth')
+            ->assertRedirect('/billing');
+
+        $this->assertSame('free', $user->fresh()->currentAccount->plan_key);
+        $this->assertDatabaseMissing('subscriptions', [
+            'account_id' => $user->current_account_id,
+            'status' => Subscription::STATUS_ACTIVE,
+        ]);
+    }
+
+    public function test_duplicate_confirmation_is_idempotent(): void
+    {
+        [$user, $store] = $this->memberWithBillingStore();
+        $this->plan('free', 0, 'free', 0);
+        $growth = $this->plan('growth', 29, 'growth', 0);
+
+        Subscription::query()->create([
+            'account_id' => $user->current_account_id,
+            'shopify_store_id' => $store->id,
+            'plan_id' => $growth->id,
+            'provider' => 'shopify',
+            'external_id' => 'gid://shopify/AppSubscription/idempotent',
+            'provider_plan_handle' => 'growth',
+            'provider_line_item_id' => 'gid://shopify/AppSubscriptionLineItem/idempotent',
+            'status' => Subscription::STATUS_PENDING,
+            'amount' => 29,
+            'currency' => 'USD',
+        ]);
+
+        Http::fake([
+            'https://acme.myshopify.com/admin/api/2026-04/graphql.json' => Http::response([
+                'data' => ['currentAppInstallation' => ['activeSubscriptions' => [[
+                    'id' => 'gid://shopify/AppSubscription/idempotent',
+                    'name' => 'Growth',
+                    'status' => 'ACTIVE',
+                    'test' => true,
+                    'trialDays' => 0,
+                    'createdAt' => now()->subDay()->toIso8601String(),
+                    'currentPeriodEnd' => now()->addMonth()->toIso8601String(),
+                    'lineItems' => [[
+                        'id' => 'gid://shopify/AppSubscriptionLineItem/idempotent',
+                        'plan' => ['pricingDetails' => ['price' => ['amount' => 29, 'currencyCode' => 'USD']]],
+                    ]],
+                ]]]],
+            ]),
+        ]);
+
+        $this->actingAs($user)->get('/billing/confirm')->assertRedirect('/billing');
+        $this->actingAs($user)->get('/billing/confirm?plan=starter')->assertRedirect('/billing');
+
+        $this->assertSame(1, Subscription::query()->where('external_id', 'gid://shopify/AppSubscription/idempotent')->count());
+        $this->assertSame('growth', $user->fresh()->currentAccount->plan_key);
     }
 
     public function test_sync_without_remote_subscription_moves_account_back_to_free(): void

@@ -8,6 +8,7 @@ use App\Models\Plan;
 use App\Models\ShopifyStore;
 use App\Models\ShopifySyncLog;
 use App\Services\Shopify\ShopifyService;
+use App\Services\Shopify\ShopifyReconnectRequiredException;
 use App\Services\Shopify\ShopifySyncService;
 use App\Support\PlanFeatureGate;
 use Illuminate\Http\RedirectResponse;
@@ -142,9 +143,13 @@ class ShopifyStoreController extends Controller
                 'last_validated_at' => now(),
                 'validation_error' => null,
             ]);
+        } catch (ShopifyReconnectRequiredException $exception) {
+            $store->update([
+                'status' => 'reconnect_required',
+                'validation_error' => $exception->getMessage(),
+            ]);
         } catch (Throwable $exception) {
             $store->update([
-                'status' => 'disconnected',
                 'validation_error' => $exception->getMessage(),
             ]);
         }
@@ -183,7 +188,7 @@ class ShopifyStoreController extends Controller
                 : 'Shopify sync failed: '.$log->error_message);
         }
 
-        SyncShopifyStoreJob::dispatch($store->id, $log->id);
+        SyncShopifyStoreJob::dispatch($store->id, $log->id, $request->user()->id);
 
         return back()->with('status', 'Shopify sync started.');
     }

@@ -145,7 +145,7 @@ class BillingController extends Controller
                 'success',
                 "{$plan->name} is already active for this store.",
                 $primaryStore,
-                $latestSubscription->only(['id', 'status', 'external_id', 'confirmation_url']),
+                $latestSubscription->only(['id', 'status', 'external_id']),
                 ['plan_id' => $plan->id, 'plan_key' => $plan->key]
             );
 
@@ -157,6 +157,7 @@ class BillingController extends Controller
             && (int) $latestSubscription->plan_id === (int) $plan->id
             && $latestSubscription->status === Subscription::STATUS_PENDING
             && filled($latestSubscription->confirmation_url)
+            && $latestSubscription->created_at?->greaterThan(now()->subMinutes(15))
         ) {
             $this->activity(
                 $request,
@@ -165,7 +166,7 @@ class BillingController extends Controller
                 'success',
                 "Reused the pending Shopify approval link for {$plan->name}.",
                 $primaryStore,
-                $latestSubscription->only(['id', 'status', 'external_id', 'confirmation_url']),
+                $latestSubscription->only(['id', 'status', 'external_id']),
                 ['plan_id' => $plan->id, 'plan_key' => $plan->key]
             );
 
@@ -173,9 +174,23 @@ class BillingController extends Controller
         }
 
         try {
-            $returnUrl = $shopifyContext->decorate(route('billing.confirm', ['plan' => $plan->key]), $request);
+            $returnUrl = $shopifyContext->decorate(route('billing.confirm'), $request);
             $payload = $billing->createSubscription($primaryStore, $plan, $returnUrl, max(0, (int) ($plan->trial_days ?? 14)));
             $remote = $payload['appSubscription'] ?? [];
+
+            if (blank($payload['confirmationUrl'] ?? null) || blank($remote['id'] ?? null) || blank($remote['lineItems'][0]['id'] ?? null)) {
+                throw new RuntimeException('Shopify did not return a complete billing approval. Please try again.');
+            }
+
+            Subscription::query()
+                ->where('account_id', $account->id)
+                ->where('shopify_store_id', $primaryStore->id)
+                ->where('provider', 'shopify')
+                ->where('status', Subscription::STATUS_PENDING)
+                ->update([
+                    'status' => Subscription::STATUS_CANCELLED,
+                    'cancelled_at' => now(),
+                ]);
 
             Subscription::query()->create([
                 'account_id' => $account->id,
@@ -191,7 +206,7 @@ class BillingController extends Controller
                 'is_test' => (bool) ($remote['test'] ?? config('services.shopify.billing_test_mode', false)),
                 'confirmation_url' => $payload['confirmationUrl'] ?? null,
                 'return_url' => $remote['returnUrl'] ?? $returnUrl,
-                'trial_days' => (int) ($remote['trialDays'] ?? 7),
+                'trial_days' => (int) ($remote['trialDays'] ?? $plan->trial_days ?? 0),
                 'metadata' => [
                     'remote' => $remote,
                 ],
@@ -207,7 +222,6 @@ class BillingController extends Controller
                 [
                     'plan_id' => $plan->id,
                     'plan_key' => $plan->key,
-                    'confirmation_url' => $payload['confirmationUrl'] ?? null,
                     'external_id' => $remote['id'] ?? null,
                 ]
             );
@@ -247,6 +261,7 @@ class BillingController extends Controller
         try {
             $subscription = $billing->syncAccountSubscription($account, $primaryStore);
         } catch (RuntimeException $exception) {
+            $billing->markEntitlementVerificationFailed($account, $primaryStore);
             $this->activity(
                 $request,
                 $account,
@@ -255,7 +270,7 @@ class BillingController extends Controller
                 "Billing confirmation failed: {$exception->getMessage()}",
                 $primaryStore,
                 null,
-                ['requested_plan_key' => $request->string('plan')->toString()]
+                ['shopify_store_id' => $primaryStore->id]
             );
 
             return redirect()->route('billing.index')->withErrors([
@@ -297,6 +312,7 @@ class BillingController extends Controller
         try {
             $subscription = $billing->syncAccountSubscription($account, $primaryStore);
         } catch (RuntimeException $exception) {
+            $billing->markEntitlementVerificationFailed($account, $primaryStore);
             $this->activity(
                 $request,
                 $account,

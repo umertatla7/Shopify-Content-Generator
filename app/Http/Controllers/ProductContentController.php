@@ -5,8 +5,8 @@ namespace App\Http\Controllers;
 use App\Models\Product;
 use App\Services\PlanLimitService;
 use App\Services\ProductContentService;
+use App\Services\CommercialAccessService;
 use App\Services\Shopify\ShopifyService;
-use App\Support\PlanFeatureGate;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -14,9 +14,9 @@ use Throwable;
 
 class ProductContentController extends Controller
 {
-    public function generate(Request $request, Product $product, ProductContentService $content, PlanLimitService $planLimits): JsonResponse
+    public function generate(Request $request, Product $product, ProductContentService $content, PlanLimitService $planLimits, CommercialAccessService $access): JsonResponse
     {
-        $this->authorizeProduct($request, $product);
+        $access->authorize($request->user(), $product, 'stores.manage', 'products', true);
 
         $validated = $request->validate([
             'base_title' => ['required', 'string', 'max:255'],
@@ -37,9 +37,9 @@ class ProductContentController extends Controller
         ]);
     }
 
-    public function push(Request $request, Product $product, ShopifyService $shopify): JsonResponse
+    public function push(Request $request, Product $product, ShopifyService $shopify, CommercialAccessService $access): JsonResponse
     {
-        $this->authorizeProduct($request, $product);
+        $access->authorize($request->user(), $product, 'stores.manage', 'products', true);
 
         $validated = $request->validate([
             'generated_title' => ['required', 'string', 'max:255'],
@@ -97,13 +97,6 @@ class ProductContentController extends Controller
                 : 'Product content pushed to Shopify.',
             'product' => $this->payload($product->refresh()),
         ]);
-    }
-
-    private function authorizeProduct(Request $request, Product $product): void
-    {
-        abort_unless($product->account_id === $request->user()->current_account_id, 403);
-        abort_unless($request->user()->hasAccountPermission('stores.manage'), 403);
-        abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)['products'], 403);
     }
 
     private function payload(Product $product): array

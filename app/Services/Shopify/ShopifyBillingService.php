@@ -150,6 +150,10 @@ GRAPHQL);
 
     public function syncAccountSubscription(Account $account, ShopifyStore $store): ?Subscription
     {
+        if ((int) $store->account_id !== (int) $account->id) {
+            throw new RuntimeException('The Shopify billing store does not belong to this account.');
+        }
+
         $remote = $this->currentSubscription($store);
 
         if (! $remote) {
@@ -160,30 +164,51 @@ GRAPHQL);
         }
 
         return DB::transaction(function () use ($account, $store, $remote): Subscription {
-            $plan = $this->resolvePlan($account, $remote);
+            $local = $this->resolveBoundSubscription($account, $store, $remote);
+            $plan = $local?->plan;
 
             if (! $plan) {
-                throw new RuntimeException('The active Shopify subscription could not be matched to a local plan.');
+                throw new RuntimeException('Shopify returned a subscription that is not bound to this store billing request. Start the plan change again.');
             }
 
             $currentPeriodEnd = filled($remote['currentPeriodEnd'] ?? null) ? Carbon::parse($remote['currentPeriodEnd']) : null;
             $createdAt = filled($remote['createdAt'] ?? null) ? Carbon::parse($remote['createdAt']) : now();
             $trialDays = (int) ($remote['trialDays'] ?? 0);
 
+            $status = $this->normalizeStatus($remote['status'] ?? 'ACTIVE', $createdAt, $trialDays);
+
+            if (! in_array($status, [Subscription::STATUS_ACTIVE, Subscription::STATUS_TRIALING], true)) {
+                $local->update([
+                    'status' => $status,
+                    'cancelled_at' => in_array($status, [Subscription::STATUS_CANCELLED, Subscription::STATUS_EXPIRED], true) ? now() : null,
+                    'metadata' => [
+                        ...($local->metadata ?? []),
+                        'remote' => $remote,
+                        'verified_at' => now()->toIso8601String(),
+                    ],
+                ]);
+                $this->markAccountAsFree($account);
+
+                return $local->fresh(['plan', 'store']);
+            }
+
+            $remoteAmount = Arr::get($remote, 'lineItems.0.plan.pricingDetails.price.amount');
+            $remoteCurrency = Arr::get($remote, 'lineItems.0.plan.pricingDetails.price.currencyCode');
+
             $subscription = Subscription::query()->updateOrCreate(
                 [
                     'account_id' => $account->id,
+                    'shopify_store_id' => $store->id,
                     'external_id' => $remote['id'],
                 ],
                 [
-                    'shopify_store_id' => $store->id,
                     'plan_id' => $plan->id,
                     'provider' => 'shopify',
                     'provider_plan_handle' => $plan->shopify_billing_plan_handle ?: $plan->key,
                     'provider_line_item_id' => Arr::get($remote, 'lineItems.0.id'),
-                    'status' => $this->normalizeStatus($remote['status'] ?? 'ACTIVE', $createdAt, $trialDays),
-                    'amount' => $plan->monthly_price,
-                    'currency' => Arr::get($store->metadata, 'currencyCode', 'USD'),
+                    'status' => $status,
+                    'amount' => $remoteAmount ?? $plan->monthly_price,
+                    'currency' => strtoupper((string) ($remoteCurrency ?? 'USD')),
                     'is_test' => (bool) ($remote['test'] ?? false),
                     'confirmation_url' => null,
                     'return_url' => $remote['returnUrl'] ?? null,
@@ -194,6 +219,7 @@ GRAPHQL);
                     'cancelled_at' => null,
                     'metadata' => [
                         'remote' => $remote,
+                        'verified_at' => now()->toIso8601String(),
                     ],
                 ]
             );
@@ -233,39 +259,190 @@ GRAPHQL);
         });
     }
 
-    private function resolvePlan(Account $account, array $remote): ?Plan
+    private function resolveBoundSubscription(Account $account, ShopifyStore $store, array $remote): ?Subscription
     {
+        $remoteId = (string) ($remote['id'] ?? '');
+        $remoteLineItemId = (string) Arr::get($remote, 'lineItems.0.id', '');
+
+        if ($remoteId === '' || $remoteLineItemId === '') {
+            return null;
+        }
+
         $local = Subscription::query()
             ->where('account_id', $account->id)
-            ->where('external_id', $remote['id'])
-            ->with('plan')
-            ->latest('id')
-            ->first();
-
-        if ($local?->plan && $this->remoteMatchesPlan($remote, $local->plan)) {
-            return $local->plan;
-        }
-
-        $pending = Subscription::query()
-            ->where('account_id', $account->id)
+            ->where('shopify_store_id', $store->id)
             ->where('provider', 'shopify')
-            ->where('status', Subscription::STATUS_PENDING)
-            ->where(function ($query) use ($remote): void {
-                $query->where('external_id', $remote['id'])
-                    ->orWhere('provider_line_item_id', Arr::get($remote, 'lineItems.0.id'));
-            })
+            ->where('external_id', $remoteId)
+            ->where('provider_line_item_id', $remoteLineItemId)
             ->with('plan')
             ->latest('id')
             ->first();
 
-        if ($pending?->plan && $this->remoteMatchesPlan($remote, $pending->plan)) {
-            return $pending->plan;
+        if (! $local?->plan || ! $this->remoteMatchesPlan($remote, $local->plan)) {
+            return null;
         }
 
-        return Plan::query()
-            ->where('is_active', true)
+        if ($local->status === Subscription::STATUS_PENDING) {
+            if ($local->created_at?->lt(now()->subMinutes(15))) {
+                return null;
+            }
+
+            $latestPendingId = Subscription::query()
+                ->where('account_id', $account->id)
+                ->where('shopify_store_id', $store->id)
+                ->where('provider', 'shopify')
+                ->where('status', Subscription::STATUS_PENDING)
+                ->latest('id')
+                ->value('id');
+
+            if ((int) $latestPendingId !== (int) $local->id) {
+                return null;
+            }
+        }
+
+        $collision = Subscription::query()
+            ->where('provider', 'shopify')
+            ->where(function ($query) use ($remoteId, $remoteLineItemId): void {
+                $query->where('external_id', $remoteId)
+                    ->orWhere('provider_line_item_id', $remoteLineItemId);
+            })
+            ->where(function ($query) use ($account, $store): void {
+                $query->where('account_id', '!=', $account->id)
+                    ->orWhere('shopify_store_id', '!=', $store->id);
+            })
+            ->exists();
+
+        if ($collision) {
+            return null;
+        }
+
+        return $local;
+    }
+
+    public function applySubscriptionUpdate(ShopifyStore $store, array $payload): ?Subscription
+    {
+        $remoteId = (string) ($payload['admin_graphql_api_id'] ?? '');
+        $status = $this->normalizeWebhookStatus((string) ($payload['status'] ?? ''));
+
+        if ($remoteId === '' || $status === null) {
+            throw new RuntimeException('Shopify sent an incomplete subscription update.');
+        }
+
+        $subscription = Subscription::query()
+            ->where('account_id', $store->account_id)
+            ->where('shopify_store_id', $store->id)
+            ->where('provider', 'shopify')
+            ->where('external_id', $remoteId)
+            ->with('plan')
+            ->first();
+
+        if (! $subscription) {
+            throw new RuntimeException('The Shopify subscription update did not match this store.');
+        }
+
+        if (in_array($status, [Subscription::STATUS_CANCELLED, Subscription::STATUS_EXPIRED], true)) {
+            DB::transaction(function () use ($store, $subscription, $status, $payload): void {
+                $subscription->update([
+                    'status' => $status,
+                    'cancelled_at' => now(),
+                    'metadata' => [
+                        ...($subscription->metadata ?? []),
+                        'webhook' => $payload,
+                        'verified_at' => now()->toIso8601String(),
+                    ],
+                ]);
+                $this->markAccountAsFree($store->account);
+            });
+
+            return $subscription->fresh(['plan', 'store']);
+        }
+
+        return $this->syncAccountSubscription($store->account, $store);
+    }
+
+    public function revokeStoreEntitlement(ShopifyStore $store): void
+    {
+        DB::transaction(function () use ($store): void {
+            Subscription::query()
+                ->where('account_id', $store->account_id)
+                ->where('shopify_store_id', $store->id)
+                ->whereIn('status', [Subscription::STATUS_ACTIVE, Subscription::STATUS_TRIALING, Subscription::STATUS_PENDING])
+                ->update([
+                    'status' => Subscription::STATUS_CANCELLED,
+                    'cancelled_at' => now(),
+                ]);
+
+            $this->markAccountAsFree($store->account);
+        });
+    }
+
+    private function normalizeWebhookStatus(string $status): ?string
+    {
+        return match (strtolower($status)) {
+            'active' => Subscription::STATUS_ACTIVE,
+            'cancelled', 'canceled', 'declined', 'frozen' => Subscription::STATUS_CANCELLED,
+            'expired' => Subscription::STATUS_EXPIRED,
+            'pending' => Subscription::STATUS_PENDING,
+            default => null,
+        };
+    }
+
+    public function hasVerifiedEntitlement(Account $account, Plan $plan): bool
+    {
+        if ((float) $plan->monthly_price <= 0 || blank($plan->shopify_billing_plan_handle)) {
+            return true;
+        }
+
+        $subscription = Subscription::query()
+            ->where('account_id', $account->id)
+            ->where('plan_id', $plan->id)
+            ->where('provider', 'shopify')
+            ->where(function ($query): void {
+                $query->where('status', Subscription::STATUS_ACTIVE)
+                    ->orWhere(function ($query): void {
+                        $query->where('status', Subscription::STATUS_TRIALING)
+                            ->where('trial_ends_at', '>', now());
+                    });
+            })
+            ->latest('id')
+            ->first();
+
+        $verifiedAt = data_get($subscription?->metadata, 'verified_at');
+        $verificationFailedAt = data_get($subscription?->metadata, 'verification_failed_at');
+
+        if (blank($verifiedAt)) {
+            return false;
+        }
+
+        $verifiedAt = Carbon::parse($verifiedAt);
+
+        if (filled($verificationFailedAt) && Carbon::parse($verificationFailedAt)->greaterThanOrEqualTo($verifiedAt)) {
+            return false;
+        }
+
+        return $verifiedAt->greaterThanOrEqualTo(now()->subDay());
+    }
+
+    public function markEntitlementVerificationFailed(Account $account, ShopifyStore $store): void
+    {
+        if ((int) $store->account_id !== (int) $account->id) {
+            return;
+        }
+
+        Subscription::query()
+            ->where('account_id', $account->id)
+            ->where('shopify_store_id', $store->id)
+            ->where('provider', 'shopify')
+            ->whereIn('status', [Subscription::STATUS_ACTIVE, Subscription::STATUS_TRIALING])
             ->get()
-            ->first(fn (Plan $plan): bool => $this->remoteMatchesPlan($remote, $plan));
+            ->each(function (Subscription $subscription): void {
+                $subscription->update([
+                    'metadata' => [
+                        ...($subscription->metadata ?? []),
+                        'verification_failed_at' => now()->toIso8601String(),
+                    ],
+                ]);
+            });
     }
 
     private function remoteMatchesPlan(array $remote, Plan $plan): bool
@@ -283,13 +460,13 @@ GRAPHQL);
 
         $remoteAmount = Arr::get($remote, 'lineItems.0.plan.pricingDetails.price.amount');
 
-        if ($remoteAmount !== null && round((float) $remoteAmount, 2) !== round((float) $plan->monthly_price, 2)) {
+        if ($remoteAmount === null || round((float) $remoteAmount, 2) !== round((float) $plan->monthly_price, 2)) {
             return false;
         }
 
         $remoteCurrency = Arr::get($remote, 'lineItems.0.plan.pricingDetails.price.currencyCode');
 
-        if ($remoteCurrency !== null && strtoupper((string) $remoteCurrency) !== 'USD') {
+        if ($remoteCurrency === null || strtoupper((string) $remoteCurrency) !== 'USD') {
             return false;
         }
 

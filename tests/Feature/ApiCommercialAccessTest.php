@@ -3,11 +3,14 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\Blog;
+use App\Models\BlogTopic;
 use App\Models\Plan;
 use App\Models\Product;
 use App\Models\ShopifyStore;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Queue;
 use Laravel\Sanctum\Sanctum;
 use Tests\TestCase;
 
@@ -51,6 +54,84 @@ class ApiCommercialAccessTest extends TestCase
         Sanctum::actingAs($user);
 
         $this->getJson('/api/stores')->assertForbidden();
+    }
+
+    public function test_api_topic_generation_cannot_execute_without_credits(): void
+    {
+        [$user, $account, $store] = $this->workspace(['monthly_blog_generation'], ['stores.view', 'topics.manage']);
+        $this->addCatalogProduct($store);
+        $account->update(['credit_balance' => 0]);
+        Queue::fake();
+        Sanctum::actingAs($user);
+
+        $this->postJson("/api/stores/{$store->id}/topics", ['count' => 1])
+            ->assertUnprocessable();
+
+        Queue::assertNothingPushed();
+    }
+
+    public function test_api_cross_account_store_cannot_be_synced(): void
+    {
+        [$user] = $this->workspace([], ['stores.sync']);
+        [, , $otherStore] = $this->workspace([], ['stores.sync']);
+        Queue::fake();
+        Sanctum::actingAs($user);
+
+        $this->postJson("/api/stores/{$otherStore->id}/sync")
+            ->assertForbidden();
+
+        Queue::assertNothingPushed();
+    }
+
+    public function test_api_shopify_sync_requires_sync_permission_for_own_store(): void
+    {
+        [$user, , $store] = $this->workspace([], ['stores.view']);
+        Queue::fake();
+        Sanctum::actingAs($user);
+
+        $this->postJson("/api/stores/{$store->id}/sync")
+            ->assertForbidden();
+
+        Queue::assertNothingPushed();
+    }
+
+    public function test_api_blog_generation_cannot_bypass_locked_plan(): void
+    {
+        [$user, $account, $store] = $this->workspace([], ['blogs.edit']);
+        $this->addCatalogProduct($store);
+        $topic = BlogTopic::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'Locked topic',
+            'status' => 'approved',
+        ]);
+        Queue::fake();
+        Sanctum::actingAs($user);
+
+        $this->postJson("/api/topics/{$topic->id}/generate-blog")
+            ->assertForbidden();
+
+        Queue::assertNothingPushed();
+    }
+
+    public function test_api_blog_publish_requires_publish_permission(): void
+    {
+        [$user, $account, $store] = $this->workspace(['monthly_blog_generation'], ['blogs.view']);
+        $this->addCatalogProduct($store);
+        $blog = Blog::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'Approved blog',
+            'body' => '<p>Ready.</p>',
+            'status' => Blog::STATUS_APPROVED,
+        ]);
+        Queue::fake();
+        Sanctum::actingAs($user);
+
+        $this->postJson("/api/blogs/{$blog->id}/publish")
+            ->assertForbidden();
+
+        Queue::assertNothingPushed();
     }
 
     private function workspace(array $features, array $permissions): array

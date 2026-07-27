@@ -7,6 +7,7 @@ use App\Models\Product;
 use App\Models\ShopifyCollection;
 use App\Models\ShopifyCredential;
 use App\Models\ShopifyStore;
+use App\Support\HtmlSanitizer;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
@@ -361,7 +362,7 @@ GRAPHQL, [
                 'id' => $this->toGid($product->shopify_product_id, 'Product'),
                 'status' => ! empty($content['publish']) ? 'ACTIVE' : null,
                 'title' => $content['title'] ?? null,
-                'descriptionHtml' => $content['description_html'] ?? null,
+                'descriptionHtml' => HtmlSanitizer::clean($content['description_html'] ?? null),
                 'seo' => array_filter([
                     'title' => $content['seo_title'] ?? null,
                     'description' => $content['seo_description'] ?? null,
@@ -400,7 +401,7 @@ mutation UpdateCollectionContent($input: CollectionInput!) {
 GRAPHQL, [
             'input' => array_filter([
                 'id' => $this->toGid($collection->shopify_collection_id, 'Collection'),
-                'descriptionHtml' => $content['description_html'] ?? null,
+                'descriptionHtml' => HtmlSanitizer::clean($content['description_html'] ?? null),
                 'handle' => $content['handle'] ?? null,
                 'redirectNewHandle' => true,
                 'seo' => array_filter([
@@ -571,8 +572,8 @@ GRAPHQL);
             'title' => $blog->title,
             'author' => ['name' => config('app.name', 'SEO & AEO Content Generator')],
             'handle' => $blog->slug,
-            'body' => $blog->body,
-            'summary' => $blog->excerpt,
+            'body' => HtmlSanitizer::clean($blog->body),
+            'summary' => HtmlSanitizer::clean($blog->excerpt),
             'isPublished' => $publish,
             'publishDate' => $publish ? now()->toIso8601String() : null,
             'tags' => $this->articleTags($blog),

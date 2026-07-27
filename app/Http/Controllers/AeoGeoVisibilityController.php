@@ -93,6 +93,7 @@ class AeoGeoVisibilityController extends Controller
     {
         $this->authorizeVisibility($request);
         $account = $request->user()->currentAccount;
+        abort_unless(PlanFeatureGate::moduleAccess($account)['ai_visibility'], 403, 'Upgrade your Shopify plan to use AI Visibility.');
 
         $validated = $request->validate([
             'shopify_store_id' => [
