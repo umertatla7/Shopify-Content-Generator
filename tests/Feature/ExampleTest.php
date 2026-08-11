@@ -3,6 +3,8 @@
 namespace Tests\Feature;
 
 // use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Route;
+use Inertia\Inertia;
 use Tests\TestCase;
 
 class ExampleTest extends TestCase
@@ -22,6 +24,27 @@ class ExampleTest extends TestCase
         $response = $this->get('/login');
 
         $response->assertOk();
+        $response->assertDontSee('shopifycloud/app-bridge.js', false);
+    }
+
+    public function test_app_bridge_loads_only_with_complete_embedded_shopify_context(): void
+    {
+        config()->set('services.shopify.public_app_api_key', 'public-test-key');
+
+        Route::get('/_test/inertia-root', fn () => Inertia::render('Auth/Login'));
+
+        $this->get('/_test/inertia-root?'.http_build_query([
+            'shop' => 'acme.myshopify.com',
+            'host' => base64_encode('admin.shopify.com/store/acme'),
+            'embedded' => 1,
+        ]))
+            ->assertOk()
+            ->assertSee('shopifycloud/app-bridge.js', false)
+            ->assertSee('name="shopify-api-key"', false);
+
+        $this->get('/_test/inertia-root?embedded=1&shop=acme.myshopify.com')
+            ->assertOk()
+            ->assertDontSee('shopifycloud/app-bridge.js', false);
     }
 
     public function test_shopify_login_context_redirects_back_into_app_entrypoint(): void
