@@ -78,9 +78,9 @@ return [
 
     'app_review' => [
         'company_name' => env('APP_REVIEW_COMPANY_NAME', env('APP_NAME', 'GrowShopHigh')),
-        'support_email' => env('APP_REVIEW_SUPPORT_EMAIL', env('MAIL_FROM_ADDRESS')),
-        'legal_email' => env('APP_REVIEW_LEGAL_EMAIL', env('MAIL_FROM_ADDRESS')),
-        'website_url' => env('APP_REVIEW_WEBSITE_URL', env('APP_URL')),
+        'support_email' => env('APP_REVIEW_SUPPORT_EMAIL', 'support@growshophigh.com'),
+        'legal_email' => env('APP_REVIEW_LEGAL_EMAIL', 'legal@growshophigh.com'),
+        'website_url' => env('APP_REVIEW_WEBSITE_URL', 'https://growshophigh.com'),
     ],
 
     'store_analysis' => [

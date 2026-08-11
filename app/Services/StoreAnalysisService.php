@@ -58,8 +58,9 @@ class StoreAnalysisService
             ]);
             $aiPayload = $this->ai->decodeJson($result['content'], []);
             $payload = array_replace_recursive($baseAudit, $aiPayload);
-            $payload['performance_report'] = $baseAudit['performance_report'];
-            $payload['core_web_vitals'] = $baseAudit['core_web_vitals'];
+            foreach ($this->deterministicAuditKeys() as $key) {
+                $payload[$key] = $baseAudit[$key];
+            }
             $payload['speed_issues'] = array_values(array_unique(array_filter([
                 ...Arr::wrap($baseAudit['speed_issues'] ?? []),
                 ...Arr::wrap($aiPayload['speed_issues'] ?? []),
@@ -131,7 +132,7 @@ class StoreAnalysisService
     {
         $store->loadMissing(['products', 'collections', 'pages', 'existingBlogs']);
 
-        return 'Analyze this Shopify store for growth, SEO, AEO, content, product, blog, and technical performance. Return JSON with keys: niche, target_audience, main_product_categories, brand_voice_summary, seo_opportunities, content_gaps, suggested_keywords, suggested_blog_categories, region_specific_opportunities, homepage_report, product_page_report, collection_report, blog_report, seo_report, aeo_report, product_audit, blog_audit, technical_audit, core_web_vitals, speed_issues, priority_actions. Keep recommendations practical for a Shopify merchant. Store: '.
+        return 'Interpret this measured Shopify store audit. Return JSON with keys: niche, target_audience, main_product_categories, brand_voice_summary, seo_opportunities, content_gaps, suggested_keywords, suggested_blog_categories, region_specific_opportunities, priority_actions. Do not restate or modify counts, scores, crawl data, performance data, or other measured facts. Every recommendation must cite a fact present in base_audit, be actionable by a Shopify merchant, and avoid guarantees about rankings, traffic, sales, indexing, or AI citations. Store: '.
             json_encode([
                 'name' => $store->name,
                 'domain' => $store->shop_domain,
@@ -160,30 +161,31 @@ class StoreAnalysisService
 
         $productsMissingDescriptions = $products
             ->filter(fn ($product) => blank(strip_tags((string) $product->description)))
-            ->pluck('title')
-            ->take(10)
-            ->values()
-            ->all();
+            ->values();
 
         $productsMissingSeo = $products
             ->filter(fn ($product) => blank($product->seo_title) || blank($product->seo_description))
-            ->pluck('title')
-            ->take(10)
-            ->values()
-            ->all();
+            ->values();
 
         $collectionsMissingDescriptions = $collections
             ->filter(fn ($collection) => blank(strip_tags((string) $collection->description)))
-            ->pluck('title')
-            ->take(10)
-            ->values()
-            ->all();
+            ->values();
+
+        $productsMissingDescriptionCount = $productsMissingDescriptions->count();
+        $productsMissingSeoCount = $productsMissingSeo->count();
+        $collectionsMissingDescriptionCount = $collectionsMissingDescriptions->count();
+        $productDescriptionCoverage = $this->percentage($products->count() - $productsMissingDescriptionCount, $products->count());
+        $productSeoCoverage = $this->percentage($products->count() - $productsMissingSeoCount, $products->count());
+        $collectionDescriptionCoverage = $this->percentage($collections->count() - $collectionsMissingDescriptionCount, $collections->count());
+        $productsMissingDescriptionSample = $productsMissingDescriptions->pluck('title')->take(10)->all();
+        $productsMissingSeoSample = $productsMissingSeo->pluck('title')->take(10)->all();
+        $collectionsMissingDescriptionSample = $collectionsMissingDescriptions->pluck('title')->take(10)->all();
 
         $seoOpportunities = array_values(array_filter([
             filled($homepage['meta_description'] ?? null) ? null : 'Add or improve the homepage meta description.',
             ($homepage['h1_count'] ?? 0) === 1 ? null : 'Use exactly one clear H1 on the homepage.',
-            $productsMissingSeo ? 'Add SEO titles and meta descriptions to products missing search snippets.' : null,
-            $collectionsMissingDescriptions ? 'Write collection descriptions for stronger category SEO.' : null,
+            $productsMissingSeoCount > 0 ? 'Add SEO titles and meta descriptions to products missing search snippets.' : null,
+            $collectionsMissingDescriptionCount > 0 ? 'Write collection descriptions for stronger category SEO.' : null,
             $existingBlogs->count() < 5 ? 'Build a consistent blog library around buying guides, comparisons, and FAQs.' : null,
         ]));
 
@@ -209,7 +211,9 @@ class StoreAnalysisService
         ]));
 
         $homepageRecommendations = array_values(array_filter([
-            'Write a homepage title and meta description around the main commercial keyword and brand promise.',
+            blank($homepage['title'] ?? null) || blank($homepage['meta_description'] ?? null)
+                ? 'Write a homepage title and meta description around the main commercial keyword and brand promise.'
+                : null,
             ($homepage['h1_count'] ?? 0) === 1 ? null : 'Use one homepage H1 that clearly explains what the store sells.',
             ($homepage['image_without_alt_count'] ?? 0) > 0 ? 'Add descriptive alt text to homepage hero and product images.' : null,
             ($homepage['script_count'] ?? 0) > 35 ? 'Disable unused Shopify apps and scripts before adding more marketing tags.' : null,
@@ -218,25 +222,25 @@ class StoreAnalysisService
 
         $productPageIssues = array_values(array_filter([
             $products->count() === 0 ? 'No products are synced, so product-page SEO cannot be evaluated yet.' : null,
-            $productsMissingDescriptions ? count($productsMissingDescriptions).' product(s) are missing useful descriptions.' : null,
-            $productsMissingSeo ? count($productsMissingSeo).' product(s) are missing SEO titles or meta descriptions.' : null,
+            $productsMissingDescriptionCount > 0 ? $productsMissingDescriptionCount.' product(s) are missing useful descriptions.' : null,
+            $productsMissingSeoCount > 0 ? $productsMissingSeoCount.' product(s) are missing SEO titles or meta descriptions.' : null,
             $products->pluck('product_type')->filter()->count() === 0 ? 'Product types/categories are missing or inconsistent.' : null,
         ]));
 
         $productPageRecommendations = array_values(array_filter([
             'Generate unique product descriptions that include material, use case, care, size, and buyer-intent language.',
-            $productsMissingSeo ? 'Create SEO titles and meta descriptions for products missing snippets.' : null,
+            $productsMissingSeoCount > 0 ? 'Create SEO titles and meta descriptions for products missing snippets.' : null,
             'Add internal links from blog posts to best-selling and category-relevant products.',
             'Use FAQ-style copy on important product pages to improve AEO visibility.',
         ]));
 
         $collectionIssues = array_values(array_filter([
             $collections->count() === 0 ? 'No collections are synced yet.' : null,
-            $collectionsMissingDescriptions ? count($collectionsMissingDescriptions).' collection(s) are missing descriptions.' : null,
+            $collectionsMissingDescriptionCount > 0 ? $collectionsMissingDescriptionCount.' collection(s) are missing descriptions.' : null,
         ]));
 
         $collectionRecommendations = array_values(array_filter([
-            $collectionsMissingDescriptions ? 'Add short collection descriptions that target category keywords and buyer questions.' : null,
+            $collectionsMissingDescriptionCount > 0 ? 'Add short collection descriptions that target category keywords and buyer questions.' : null,
             'Create buying-guide blog topics around priority collections.',
             'Link collection pages to related educational blog posts and product care content.',
         ]));
@@ -262,7 +266,7 @@ class StoreAnalysisService
             'content_gaps' => array_values(array_filter([
                 $existingBlogs->count() < 5 ? 'Not enough blog content for topical authority.' : null,
                 $pages->count() < 3 ? 'Limited static page content synced; add or improve About, FAQ, shipping, and policy pages.' : null,
-                $productsMissingDescriptions ? 'Some products need richer descriptions before blog/product link recommendations are strong.' : null,
+                $productsMissingDescriptionCount > 0 ? 'Some products need richer descriptions before blog/product link recommendations are strong.' : null,
             ])),
             'suggested_keywords' => $this->keywordIdeas($products, $collections),
             'suggested_blog_categories' => ['Buying Guides', 'Comparison Guides', 'Product Care', 'Gift Guides', 'FAQs'],
@@ -288,19 +292,25 @@ class StoreAnalysisService
                 ],
             ],
             'product_page_report' => [
-                'score' => max(0, 100 - (count($productsMissingDescriptions) * 4) - (count($productsMissingSeo) * 3)),
+                'score' => (int) round(($productDescriptionCoverage * 0.55) + ($productSeoCoverage * 0.45)),
                 'total_products' => $products->count(),
+                'description_coverage_percent' => $productDescriptionCoverage,
+                'seo_coverage_percent' => $productSeoCoverage,
+                'missing_description_count' => $productsMissingDescriptionCount,
+                'missing_seo_count' => $productsMissingSeoCount,
                 'issues' => $productPageIssues ?: ['No critical product-page issue detected from synced product data.'],
                 'recommendations' => $productPageRecommendations,
-                'sample_products_missing_descriptions' => $productsMissingDescriptions,
-                'sample_products_missing_seo' => $productsMissingSeo,
+                'sample_products_missing_descriptions' => $productsMissingDescriptionSample,
+                'sample_products_missing_seo' => $productsMissingSeoSample,
             ],
             'collection_report' => [
-                'score' => max(0, 100 - (count($collectionsMissingDescriptions) * 8)),
+                'score' => $collectionDescriptionCoverage,
                 'total_collections' => $collections->count(),
+                'description_coverage_percent' => $collectionDescriptionCoverage,
+                'missing_description_count' => $collectionsMissingDescriptionCount,
                 'issues' => $collectionIssues ?: ['No critical collection issue detected from synced collection data.'],
                 'recommendations' => $collectionRecommendations,
-                'sample_collections_missing_descriptions' => $collectionsMissingDescriptions,
+                'sample_collections_missing_descriptions' => $collectionsMissingDescriptionSample,
             ],
             'blog_report' => [
                 'score' => $existingBlogs->count() < 5 ? 55 : 75,
@@ -314,12 +324,17 @@ class StoreAnalysisService
                 'homepage_title' => $homepage['title'] ?? null,
                 'homepage_meta_description' => $homepage['meta_description'] ?? null,
                 'h1_count' => $homepage['h1_count'] ?? null,
-                'products_missing_descriptions' => $productsMissingDescriptions,
-                'products_missing_seo' => $productsMissingSeo,
-                'collections_missing_descriptions' => $collectionsMissingDescriptions,
+                'products_missing_description_count' => $productsMissingDescriptionCount,
+                'products_missing_seo_count' => $productsMissingSeoCount,
+                'collections_missing_description_count' => $collectionsMissingDescriptionCount,
+                'sample_products_missing_descriptions' => $productsMissingDescriptionSample,
+                'sample_products_missing_seo' => $productsMissingSeoSample,
+                'sample_collections_missing_descriptions' => $collectionsMissingDescriptionSample,
             ],
             'aeo_report' => [
-                'score' => $this->aeoScore($existingBlogs->count(), $pages->count(), $productsMissingDescriptions),
+                'score' => $this->aeoScore($existingBlogs->count(), $pages->count(), $productsMissingDescriptionCount),
+                'score_type' => 'heuristic_content_readiness',
+                'official_platform_metric' => false,
                 'recommendations' => [
                     'Add concise FAQ blocks to blog posts and collection guides.',
                     'Answer comparison, sizing, care, shipping, and purchase-intent questions directly.',
@@ -328,8 +343,8 @@ class StoreAnalysisService
             ],
             'product_audit' => [
                 'total_products' => $products->count(),
-                'missing_descriptions' => count($productsMissingDescriptions),
-                'missing_seo_fields' => count($productsMissingSeo),
+                'missing_descriptions' => $productsMissingDescriptionCount,
+                'missing_seo_fields' => $productsMissingSeoCount,
                 'top_product_types' => $products->pluck('product_type')->filter()->countBy()->sortDesc()->take(8)->all(),
             ],
             'blog_audit' => [
@@ -347,12 +362,60 @@ class StoreAnalysisService
                 ...($speedIssues ?: []),
             ]))) ?: ['No major speed issue detected from available performance data.'],
             'priority_actions' => array_values(array_filter([
-                $productsMissingSeo ? 'Generate missing product SEO titles and meta descriptions.' : null,
-                $collectionsMissingDescriptions ? 'Generate descriptions for important collections.' : null,
+                $productsMissingSeoCount > 0 ? 'Generate missing product SEO titles and meta descriptions.' : null,
+                $collectionsMissingDescriptionCount > 0 ? 'Generate descriptions for important collections.' : null,
                 $existingBlogs->count() < 5 ? 'Create a 10-article SEO blog plan from store knowledge.' : null,
                 (($performance['mobile']['score'] ?? $performance['score'] ?? 100) < 90 || ($performance['desktop']['score'] ?? 100) < 90 || $speedIssues) ? 'Fix performance issues before scaling paid acquisition.' : null,
             ])),
+            'methodology' => [
+                'version' => 'store-audit-v2',
+                'score_type' => 'rule_based_content_readiness',
+                'official_search_engine_metric' => false,
+                'shopify_last_synced_at' => $store->last_synced_at?->toIso8601String(),
+                'generated_at' => now()->toIso8601String(),
+                'data_status' => $this->dataStatus($store),
+                'limitations' => [
+                    'Content-readiness scores do not predict rankings, traffic, sales, indexing, or citations.',
+                    'AI interpretations require merchant review; Shopify counts and crawl measurements remain deterministic.',
+                ],
+            ],
         ];
+    }
+
+    private function deterministicAuditKeys(): array
+    {
+        return [
+            'homepage_report',
+            'product_page_report',
+            'collection_report',
+            'blog_report',
+            'seo_report',
+            'aeo_report',
+            'product_audit',
+            'blog_audit',
+            'technical_audit',
+            'performance_report',
+            'core_web_vitals',
+            'methodology',
+        ];
+    }
+
+    private function percentage(int $complete, int $total): int
+    {
+        if ($total <= 0) {
+            return 0;
+        }
+
+        return (int) round(max(0, min(1, $complete / $total)) * 100);
+    }
+
+    private function dataStatus(ShopifyStore $store): string
+    {
+        if (! $store->last_synced_at) {
+            return 'not_synced';
+        }
+
+        return $store->last_synced_at->lt(now()->subDay()) ? 'stale' : 'current';
     }
 
     private function performanceAudit(ShopifyStore $store, array $homepage): array
@@ -812,12 +875,12 @@ class StoreAnalysisService
             ->all();
     }
 
-    private function aeoScore(int $blogCount, int $pageCount, array $missingDescriptions): int
+    private function aeoScore(int $blogCount, int $pageCount, int $missingDescriptionCount): int
     {
         $score = 55;
         $score += min(20, $blogCount * 3);
         $score += min(10, $pageCount * 2);
-        $score -= min(20, count($missingDescriptions) * 2);
+        $score -= min(20, $missingDescriptionCount * 2);
 
         return max(0, min(100, $score));
     }

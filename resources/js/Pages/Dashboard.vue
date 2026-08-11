@@ -44,7 +44,7 @@ const quickActions = computed(() => [
     },
     {
         label: 'Open AI Visibility',
-        description: planAccess.value.ai_visibility ? 'Review prompt coverage and platform readiness.' : 'Preview how prompt readiness is presented.',
+        description: planAccess.value.ai_visibility ? 'Review buyer-question coverage and content readiness.' : 'Preview how content readiness is presented.',
         href: '/ai-visibility',
         icon: Bot,
         locked: !planAccess.value.ai_visibility,
@@ -69,7 +69,7 @@ const quickActions = computed(() => [
                 <div class="space-y-4">
                     <div class="inline-flex items-center gap-2 rounded-full bg-white/12 px-3 py-1 text-xs font-semibold text-white/90 ring-1 ring-white/10">
                         <Eye class="size-4" />
-                        Client demo workspace
+                        Shopify content workspace
                     </div>
                     <div class="flex items-start gap-4">
                         <div class="grid size-12 shrink-0 place-items-center rounded-xl bg-white/12 text-white ring-1 ring-white/10">

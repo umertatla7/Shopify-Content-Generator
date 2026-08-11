@@ -17,10 +17,11 @@ http.onRequest(async (config) => {
     return config;
 });
 
+const pages = import.meta.glob('./Pages/**/*.vue');
+
 createInertiaApp({
-    title: (title) => (title ? `${title} - SEO & AEO Content Generator` : 'SEO & AEO Content Generator'),
+    title: (title) => (title ? `${title} - GrowShopHigh` : 'GrowShopHigh'),
     resolve: (name) => {
-        const pages = import.meta.glob('./Pages/**/*.vue', { eager: true });
         return pages[`./Pages/${name}.vue`];
     },
     setup({ el, App, props, plugin }) {

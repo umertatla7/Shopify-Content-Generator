@@ -45,7 +45,7 @@ const planLabel = computed(() => {
         .replace(/_/g, ' ')
         .replace(/\b\w/g, (letter) => letter.toUpperCase());
 });
-const brandLogo = '/images/growthpilot-ai-logo.png';
+const brandLogo = '/images/growshophigh-app-icon.png';
 const requiresCatalogSync = computed(() => Boolean(setup.value.requires_catalog_sync));
 const contextQuery = computed(() => {
     const query = new URLSearchParams();
@@ -173,10 +173,10 @@ const logout = () => router.delete('/logout');
         <aside class="fixed inset-y-0 left-0 hidden border-r border-zinc-200 bg-white lg:flex lg:flex-col" :class="sidebarCollapsed ? 'w-20' : 'w-64'">
             <div class="flex h-16 items-center gap-3 border-b border-zinc-200 px-4" :class="sidebarCollapsed ? 'justify-center' : ''">
                 <div class="grid size-11 place-items-center rounded-xl border border-zinc-200 bg-zinc-50">
-                    <img :src="brandLogo" alt="SEO & AEO Content Generator" class="h-9 w-9 rounded-lg object-cover object-left" />
+                    <img :src="brandLogo" alt="GrowShopHigh" class="h-9 w-9 rounded-lg object-cover" />
                 </div>
                 <div v-if="!sidebarCollapsed">
-                    <div class="text-sm font-bold leading-tight text-zinc-950">SEO & AEO Content Generator</div>
+                    <div class="text-sm font-bold leading-tight text-zinc-950">GrowShopHigh</div>
                     <div class="text-xs text-zinc-500">{{ isAdmin ? 'Platform admin' : primaryStoreName }}</div>
                 </div>
             </div>

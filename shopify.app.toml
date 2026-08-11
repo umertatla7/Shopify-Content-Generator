@@ -1,0 +1,22 @@
+client_id = "379505cebb2b1878bd8f2277249747cc"
+name = "GrowShopHigh"
+application_url = "https://app.growshophigh.com/shopify/app"
+embedded = true
+
+[access_scopes]
+scopes = "read_products,write_products,read_content,write_content"
+use_legacy_install_flow = true
+
+[auth]
+redirect_urls = ["https://app.growshophigh.com/shopify/oauth/callback"]
+
+[webhooks]
+api_version = "2026-07"
+
+[[webhooks.subscriptions]]
+compliance_topics = ["customers/data_request", "customers/redact", "shop/redact"]
+uri = "https://app.growshophigh.com/api/webhooks/shopify"
+
+[[webhooks.subscriptions]]
+topics = ["app/uninstalled", "app_subscriptions/update"]
+uri = "https://app.growshophigh.com/api/webhooks/shopify"

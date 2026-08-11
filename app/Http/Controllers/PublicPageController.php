@@ -17,6 +17,7 @@ class PublicPageController extends Controller
                     'points' => [
                         'Shop, account, and user identity details required to connect the app to Shopify.',
                         'Catalog and content records such as products, collections, pages, blogs, and sync metadata.',
+                        'Google Search Console performance data only when a merchant explicitly connects that service.',
                         'Operational records such as billing state, AI usage, activity logs, and support events.',
                     ],
                 ],
@@ -31,7 +32,8 @@ class PublicPageController extends Controller
                 [
                     'title' => 'Data sharing and retention',
                     'points' => [
-                        'We use service providers such as Shopify and configured AI providers only to deliver app functionality.',
+                        'We use Shopify, configured AI providers, Google services selected by the merchant, hosting, email, and operational monitoring providers only to deliver and protect app functionality.',
+                        'Only the minimum content needed for an AI request is sent to the configured AI provider; Shopify access credentials are encrypted at rest and are not included in AI prompts.',
                         'We do not sell merchant data.',
                         'Operational logs and webhook delivery evidence are normally pruned after 90 days. Billing or support records may be retained longer where required for legal, accounting, fraud-prevention, or dispute purposes.',
                     ],
@@ -42,7 +44,41 @@ class PublicPageController extends Controller
                         'Uninstalling immediately revokes the locally stored Shopify access credential and disconnects the store.',
                         'When Shopify sends the required shop redaction webhook, the store workspace, synced catalog, generated content, and orphaned merchant identity are deleted.',
                         'GrowShopHigh does not request Shopify customer-data scopes or persist Shopify customer records. Required customer privacy webhooks are still accepted and recorded without retaining their payload.',
-                        'For data access or deletion requests, contact the support address listed on the support page from the store owner email.',
+                        'For data access, correction, export, or deletion requests, use the public Data Requests page or contact the legal address from the store owner email.',
+                    ],
+                ],
+            ]
+        );
+    }
+
+    public function dataRequests(): View
+    {
+        return $this->renderPage(
+            'Data Requests',
+            'How a Shopify merchant can request access, correction, export, or deletion of GrowShopHigh data.',
+            [
+                [
+                    'title' => 'Submit a request',
+                    'points' => [
+                        'Email the legal contact shown on this page from the Shopify store owner email address.',
+                        'Include the permanent myshopify.com domain and whether you need access, correction, export, or deletion.',
+                        'Do not email passwords, Shopify access tokens, API secrets, or customer personal information.',
+                    ],
+                ],
+                [
+                    'title' => 'Identity verification and timing',
+                    'points' => [
+                        'We verify that the requester is authorized for the store before disclosing or deleting data.',
+                        'We acknowledge requests as soon as reasonably possible and complete verified requests within the period required by applicable law.',
+                        'We may ask for additional proof if the requester cannot be verified from the store owner email.',
+                    ],
+                ],
+                [
+                    'title' => 'Uninstall and Shopify redaction',
+                    'points' => [
+                        'Uninstalling disconnects the store and revokes the locally stored Shopify credential immediately.',
+                        'The required Shopify shop/redact webhook removes the store workspace, synced catalog, generated content, and orphaned merchant identity.',
+                        'Limited billing, fraud-prevention, dispute, or legal records may be retained only where legally necessary.',
                     ],
                 ],
             ]

@@ -4,7 +4,9 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\AccountUser;
+use App\Models\Product;
 use App\Models\Role;
+use App\Models\ShopifyCollection;
 use App\Models\ShopifyStore;
 use App\Models\User;
 use App\Services\StoreAnalysisService;
@@ -111,6 +113,69 @@ class ShopifyStoreSecurityTest extends TestCase
         $this->assertSame('https://safe-store.myshopify.com', $analysis->response['homepage_report']['url']);
         Http::assertSent(fn ($request): bool => $request->url() === 'https://safe-store.myshopify.com');
         Http::assertSentCount(1);
+    }
+
+    public function test_store_audit_reports_full_missing_counts_and_limits_samples(): void
+    {
+        config()->set('services.ai.provider', 'stub');
+        config()->set('services.pagespeed.enabled', false);
+
+        Http::fake([
+            'https://accuracy-store.myshopify.com' => Http::response(
+                '<html><head><title>Accuracy Store</title><meta name="description" content="Store description"><link rel="canonical" href="https://accuracy-store.myshopify.com"></head><body><h1>Accuracy Store</h1></body></html>',
+                200,
+            ),
+        ]);
+
+        $user = User::factory()->create();
+        $account = Account::query()->create([
+            'owner_id' => $user->id,
+            'name' => 'Accuracy Account',
+            'slug' => 'accuracy-account',
+            'plan_key' => 'free',
+        ]);
+        $store = ShopifyStore::query()->create([
+            'account_id' => $account->id,
+            'connected_by' => $user->id,
+            'name' => 'Accuracy Store',
+            'shop_domain' => 'accuracy-store.myshopify.com',
+            'shop_url' => 'https://accuracy-store.myshopify.com',
+            'status' => 'connected',
+            'last_synced_at' => now(),
+        ]);
+
+        foreach (range(1, 12) as $index) {
+            Product::query()->create([
+                'account_id' => $account->id,
+                'shopify_store_id' => $store->id,
+                'shopify_product_id' => "gid://shopify/Product/{$index}",
+                'title' => "Missing product {$index}",
+                'description' => null,
+                'seo_title' => null,
+                'seo_description' => null,
+            ]);
+        }
+
+        foreach (range(1, 11) as $index) {
+            ShopifyCollection::query()->create([
+                'account_id' => $account->id,
+                'shopify_store_id' => $store->id,
+                'shopify_collection_id' => "gid://shopify/Collection/{$index}",
+                'title' => "Missing collection {$index}",
+                'description' => null,
+            ]);
+        }
+
+        $response = app(StoreAnalysisService::class)->analyze($store, $user)->response;
+
+        $this->assertSame(12, $response['product_page_report']['missing_description_count']);
+        $this->assertSame(12, $response['product_page_report']['missing_seo_count']);
+        $this->assertCount(10, $response['product_page_report']['sample_products_missing_descriptions']);
+        $this->assertSame(11, $response['collection_report']['missing_description_count']);
+        $this->assertCount(10, $response['collection_report']['sample_collections_missing_descriptions']);
+        $this->assertSame('store-audit-v2', $response['methodology']['version']);
+        $this->assertSame('current', $response['methodology']['data_status']);
+        $this->assertFalse($response['aeo_report']['official_platform_metric']);
     }
 
     public function test_store_audit_rejects_a_legacy_non_shopify_domain_without_a_request(): void

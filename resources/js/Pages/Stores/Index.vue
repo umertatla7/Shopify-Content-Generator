@@ -500,6 +500,17 @@ const formatBytes = (bytes) => {
                                             </div>
                                         </div>
 
+                                        <div class="rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs leading-5 text-sky-900">
+                                            <div class="font-bold">How to read this audit</div>
+                                            <p class="mt-1">
+                                                Counts and coverage scores come from the latest Shopify sync and measured homepage crawl. AI adds interpretations only; it cannot replace measured values. These readiness scores do not predict rankings, traffic, sales, indexing, or AI citations.
+                                            </p>
+                                            <p class="mt-1 font-semibold">
+                                                Source data: {{ analysisResponse(store).methodology?.data_status === 'current' ? 'current' : (analysisResponse(store).methodology?.data_status === 'stale' ? 'older than 24 hours — sync again' : 'not synced') }}
+                                                · Method {{ analysisResponse(store).methodology?.version || 'store-audit-v2' }}
+                                            </p>
+                                        </div>
+
                                         <section class="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
                                             <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
                                                 <div>
@@ -649,7 +660,7 @@ const formatBytes = (bytes) => {
                                                 <h4 class="text-xs font-bold uppercase text-zinc-500">Collections and content gaps</h4>
                                                 <div class="mt-2 grid gap-2 text-xs sm:grid-cols-3">
                                                     <div><span class="text-zinc-500">Collections</span><div class="font-semibold text-zinc-950">{{ metricText(reportSection(store, 'collection_report').total_collections) }}</div></div>
-                                                    <div><span class="text-zinc-500">Missing copy</span><div class="font-semibold text-zinc-950">{{ listItems(reportSection(store, 'collection_report').sample_collections_missing_descriptions).length }}</div></div>
+                                                    <div><span class="text-zinc-500">Missing copy</span><div class="font-semibold text-zinc-950">{{ metricText(reportSection(store, 'collection_report').missing_description_count) }}</div></div>
                                                     <div><span class="text-zinc-500">Content gaps</span><div class="font-semibold text-zinc-950">{{ listItems(analysisResponse(store).content_gaps).length }}</div></div>
                                                 </div>
                                                 <div class="mt-3 grid gap-3 md:grid-cols-2">
@@ -670,12 +681,12 @@ const formatBytes = (bytes) => {
                                             </div>
 
                                             <div class="rounded-md border border-zinc-200 p-3">
-                                                <h4 class="text-xs font-bold uppercase text-zinc-500">Blog and AEO report</h4>
+                                                <h4 class="text-xs font-bold uppercase text-zinc-500">Blog and answer-readiness report</h4>
                                                 <div class="mt-2 grid gap-2 text-xs sm:grid-cols-4">
                                                     <div><span class="text-zinc-500">Shopify blogs</span><div class="font-semibold text-zinc-950">{{ metricText(reportSection(store, 'blog_report').synced_shopify_articles ?? analysisResponse(store).blog_audit?.synced_shopify_articles) }}</div></div>
                                                     <div><span class="text-zinc-500">Portal blogs</span><div class="font-semibold text-zinc-950">{{ metricText(reportSection(store, 'blog_report').portal_blogs ?? analysisResponse(store).blog_audit?.portal_blogs) }}</div></div>
                                                     <div><span class="text-zinc-500">Published</span><div class="font-semibold text-zinc-950">{{ metricText(reportSection(store, 'blog_report').published_portal_blogs ?? analysisResponse(store).blog_audit?.published_portal_blogs) }}</div></div>
-                                                    <div><span class="text-zinc-500">AEO score</span><div class="font-semibold text-zinc-950">{{ metricText(analysisResponse(store).aeo_report?.score) }}</div></div>
+                                                    <div><span class="text-zinc-500">Content readiness</span><div class="font-semibold text-zinc-950">{{ metricText(analysisResponse(store).aeo_report?.score) }}</div></div>
                                                 </div>
                                                 <div class="mt-3 grid gap-3 md:grid-cols-2">
                                                     <div>

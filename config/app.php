@@ -13,7 +13,7 @@ return [
     |
     */
 
-    'name' => env('APP_NAME', 'SEO & AEO Content Generator'),
+    'name' => env('APP_NAME', 'GrowShopHigh'),
 
     /*
     |--------------------------------------------------------------------------

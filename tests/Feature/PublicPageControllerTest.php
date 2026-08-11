@@ -33,6 +33,15 @@ class PublicPageControllerTest extends TestCase
         $response->assertSee('Support channels');
     }
 
+    public function test_data_request_page_is_publicly_available(): void
+    {
+        $this->get('/data-requests')
+            ->assertOk()
+            ->assertSee('Data Requests')
+            ->assertSee('Uninstall and Shopify redaction')
+            ->assertSee('legal@growshophigh.com');
+    }
+
     public function test_shopify_guides_are_publicly_available(): void
     {
         $this->get('/shopify/billing-guide')

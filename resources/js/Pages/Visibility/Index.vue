@@ -71,6 +71,7 @@ watch(selectedStoreId, (value) => {
 });
 
 const report = computed(() => props.report);
+const methodology = computed(() => report.value?.source_snapshot?.methodology ?? {});
 const promptChecks = computed(() => report.value?.prompt_checks ?? []);
 const brandPresence = computed(() => props.brandPresence ?? { score: null, signals: [], summary: null });
 const contentOpportunities = computed(() => props.contentOpportunities ?? []);
@@ -126,10 +127,10 @@ const scoreCards = computed(() => {
     if (!report.value) return [];
 
     return [
-        ['AEO score', report.value.aeo_score, FileQuestion, 'Answer Engine Optimization'],
-        ['GEO score', report.value.geo_score, Search, 'Generative Engine Optimization'],
-        ['LLM readiness', report.value.llm_readiness_score, Bot, 'Knowledge and source clarity'],
-        ['Prompt coverage', report.value.prompt_coverage_score, Target, 'AI-question coverage'],
+        ['Answer readiness', report.value.aeo_score, FileQuestion, 'Direct-answer content signals'],
+        ['Generative readiness', report.value.geo_score, Search, 'Brand and source-depth signals'],
+        ['Source clarity', report.value.llm_readiness_score, Bot, 'Knowledge and entity evidence'],
+        ['Question coverage', report.value.prompt_coverage_score, Target, 'Buyer-question evidence'],
     ];
 });
 
@@ -399,12 +400,18 @@ const trendPoints = (key) => {
                     <div>
                         <div class="mb-3 inline-flex items-center gap-2 rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800">
                             <Bot class="size-4" />
-                            Phase 3 · AEO / GEO visibility
+                            AEO / GEO content readiness
                         </div>
-                        <h2 class="text-xl font-bold text-zinc-950">AI-search readiness for answer engines and generative results</h2>
+                        <h2 class="text-xl font-bold text-zinc-950">Evidence-based content readiness for answer and generative search</h2>
                         <p class="mt-2 max-w-3xl text-sm leading-6 text-zinc-600">
-                            The report scores how well synced store content can answer buyer questions across Google-style answers, AI overviews, and generative search surfaces.
+                            This report checks whether synced store content contains clear, useful evidence for buyer questions. It does not query or represent an official score from Google, ChatGPT, Gemini, Claude, or Perplexity.
                         </p>
+                        <div v-if="report" class="mt-3 flex flex-wrap gap-2 text-xs">
+                            <span class="rounded-full bg-zinc-100 px-2.5 py-1 font-semibold text-zinc-700">Method: {{ methodology.version || 'content-readiness-v2' }}</span>
+                            <span class="rounded-full px-2.5 py-1 font-semibold" :class="methodology.data_status === 'current' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'">
+                                Source data: {{ methodology.data_status === 'current' ? 'Current' : (methodology.data_status === 'stale' ? 'Older than 24 hours' : 'Not synced') }}
+                            </span>
+                        </div>
                     </div>
 
                     <div class="rounded-lg border border-zinc-200 bg-zinc-50 p-4">
@@ -531,8 +538,8 @@ const trendPoints = (key) => {
                 <section class="panel">
                     <div class="panel-header">
                         <div>
-                            <h2 class="text-sm font-bold text-zinc-950">Platform readiness</h2>
-                            <p class="text-xs text-zinc-500">A quick pass on whether current store content meets the baseline signals these AI platforms tend to rely on.</p>
+                            <h2 class="text-sm font-bold text-zinc-950">Content preparation views</h2>
+                            <p class="text-xs text-zinc-500">Rule-based content checks grouped by common answer use cases. These are not live platform tests or guarantees of inclusion.</p>
                         </div>
                     </div>
                     <div class="grid gap-3 p-4 md:grid-cols-2 xl:grid-cols-4">
@@ -549,7 +556,7 @@ const trendPoints = (key) => {
                                     <h3 class="text-sm font-bold text-zinc-950">{{ platform.name }}</h3>
                                 </div>
                                 <span class="rounded-full px-2 py-1 text-xs font-bold" :class="platform.ready ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'">
-                                    {{ platform.ready ? 'Ready' : 'Needs work' }}
+                                    {{ platform.ready ? 'Baseline met' : 'Needs work' }}
                                 </span>
                             </div>
                             <div class="mt-4 space-y-2">

@@ -82,7 +82,9 @@ class AeoGeoVisibilityService
                 'recommended_source_url' => $prompt['recommended_source_url'] ?? null,
                 'recommendation' => $prompt['recommendation'],
                 'metadata' => [
-                    'rule_version' => 'phase_3_v1',
+                    'rule_version' => 'content-readiness-v2',
+                    'measurement_type' => 'heuristic_source_evidence',
+                    'official_platform_metric' => false,
                 ],
             ]);
         }
@@ -106,19 +108,37 @@ class AeoGeoVisibilityService
         $blogsWithLinks = $localBlogs->filter(fn ($blog) => count((array) $blog->internal_links) > 0 || count((array) $blog->product_links) > 0);
         $answerPages = $pages->filter(fn ($page) => Str::contains(Str::lower($page->title.' '.$page->body), ['faq', 'shipping', 'returns', 'about', 'contact', 'care']));
         $knowledgeBase = $store->knowledgeBase;
+        $missingProducts = $products->diff($productsWithDescriptions);
+        $missingCollections = $collections->diff($collectionsWithDescriptions);
 
         return [
+            'methodology' => [
+                'version' => 'content-readiness-v2',
+                'measurement_type' => 'deterministic_source_content_analysis',
+                'official_platform_metric' => false,
+                'generated_at' => now()->toIso8601String(),
+                'shopify_last_synced_at' => $store->last_synced_at?->toIso8601String(),
+                'data_status' => $this->dataStatus($store),
+                'freshness_window_hours' => 24,
+                'limitations' => [
+                    'Scores measure whether synced store content contains useful answer-ready evidence.',
+                    'Scores do not measure live inclusion, ranking, citations, or responses from any AI platform.',
+                    'Recommendations should be reviewed against the merchant’s actual products, policies, and claims.',
+                ],
+            ],
             'products' => [
                 'total' => $products->count(),
                 'with_descriptions' => $productsWithDescriptions->count(),
                 'with_seo' => $productsWithSeo->count(),
-                'missing_descriptions' => $products->diff($productsWithDescriptions)->pluck('title')->take(10)->values()->all(),
+                'missing_description_count' => $missingProducts->count(),
+                'missing_descriptions' => $missingProducts->pluck('title')->take(10)->values()->all(),
                 'product_types' => $products->pluck('product_type')->filter()->unique()->take(12)->values()->all(),
             ],
             'collections' => [
                 'total' => $collections->count(),
                 'with_descriptions' => $collectionsWithDescriptions->count(),
-                'missing_descriptions' => $collections->diff($collectionsWithDescriptions)->pluck('title')->take(10)->values()->all(),
+                'missing_description_count' => $missingCollections->count(),
+                'missing_descriptions' => $missingCollections->pluck('title')->take(10)->values()->all(),
                 'priority' => $collections->take(12)->map(fn ($collection) => [
                     'id' => $collection->id,
                     'title' => $collection->title,
@@ -298,7 +318,7 @@ class AeoGeoVisibilityService
                 'niche_defined' => filled($store->latestAnalysis?->niche),
                 'published_blogs' => $publishedBlogs->count(),
             ],
-            sourceUrl: $aboutPage?->url ?: $store->shop_url,
+            sourceUrl: $aboutPage?->url ?: $store->storefrontUrl(),
             recommendation: 'Clarify what the brand sells, who it serves, and what makes it distinct across About, homepage, and knowledge base content.'
         ));
 
@@ -315,7 +335,7 @@ class AeoGeoVisibilityService
                 'about_page' => (bool) $aboutPage,
                 'published_blogs' => $publishedBlogs->count(),
             ],
-            sourceUrl: $aboutPage?->url ?: $store->shop_url,
+            sourceUrl: $aboutPage?->url ?: $store->storefrontUrl(),
             recommendation: 'Make differentiators explicit: craftsmanship, materials, service, guarantees, or expertise should appear in store copy and buying guides.'
         ));
 
@@ -332,7 +352,7 @@ class AeoGeoVisibilityService
                 'shipping_words' => $shippingPage ? $this->wordCount($shippingPage->body ?: $shippingPage->summary) : 0,
                 'returns_words' => $returnsPage ? $this->wordCount($returnsPage->body ?: $returnsPage->summary) : 0,
             ],
-            sourceUrl: $shippingPage?->url ?: $returnsPage?->url ?: $store->shop_url,
+            sourceUrl: $shippingPage?->url ?: $returnsPage?->url ?: $store->storefrontUrl(),
             recommendation: 'Create clear shipping, returns, refunds, and exchange pages with direct answers that AI systems can quote.'
         ));
 
@@ -348,7 +368,7 @@ class AeoGeoVisibilityService
                 'analysis_audience' => (bool) filled($store->latestAnalysis?->target_audience),
                 'published_blogs' => $publishedBlogs->count(),
             ],
-            sourceUrl: $aboutPage?->url ?: $store->shop_url,
+            sourceUrl: $aboutPage?->url ?: $store->storefrontUrl(),
             recommendation: 'Explain the ideal customer, style, use cases, and buying intent more clearly in About copy, collection intros, and educational blogs.'
         ));
 
@@ -361,7 +381,7 @@ class AeoGeoVisibilityService
                 entityLabel: $store->name,
                 score: 15,
                 evidence: ['reason' => 'No synced collections, products, pages, or blogs were available.'],
-                sourceUrl: $store->shop_url,
+                sourceUrl: $store->storefrontUrl(),
                 recommendation: 'Sync Shopify data and generate the store knowledge base before measuring AEO/GEO visibility.'
             ));
         }
@@ -459,7 +479,7 @@ class AeoGeoVisibilityService
             $snapshot['blogs']['published_portal'] < 5 ? 'Publish more answer-first blogs around priority collections and product questions.' : null,
             $snapshot['pages']['answer_pages'] < 3 ? 'Add or expand trust pages such as FAQ, shipping, returns, care, and about pages.' : null,
             $promptStats['missing'] > 0 ? "{$promptStats['missing']} tracked AI prompts have weak or missing source content." : null,
-            $scores['entity_confidence_score'] < 60 ? 'Brand/entity signals are thin; AI engines need clearer facts about the business, audience, location, policies, and expertise.' : null,
+            $scores['entity_confidence_score'] < 60 ? 'Brand/entity source signals are thin; publish clearer facts about the business, audience, location, policies, and expertise.' : null,
         ]));
     }
 
@@ -473,7 +493,7 @@ class AeoGeoVisibilityService
             $snapshot['blogs']['with_faqs'] < 3 ? 'Add FAQ sections to existing and future blogs using real customer questions.' : null,
             $snapshot['blogs']['with_internal_links'] < 5 ? 'Add internal links from blogs to relevant products, collections, shipping, returns, and care pages.' : null,
             $scores['schema_readiness_score'] < 60 ? 'Add structured FAQ-style content and product metadata before adding advanced schema in a later phase.' : null,
-            $promptStats['covered'] >= 8 ? 'Start monitoring these prompts in live AI-answer engines once the paid provider layer is added.' : null,
+            $promptStats['covered'] >= 8 ? 'Use these prompts as a manual monitoring set; record live platform observations separately from this readiness score.' : null,
         ]));
     }
 
@@ -488,7 +508,7 @@ class AeoGeoVisibilityService
             [
                 'label' => 'Prompt coverage',
                 'score' => $scores['prompt_coverage_score'],
-                'detail' => 'Generated AI-search prompts are scored from currently synced products, collections, blogs, and pages.',
+                'detail' => 'Representative buyer questions are scored from currently synced products, collections, blogs, and pages.',
             ],
             [
                 'label' => 'Entity confidence',
@@ -509,7 +529,7 @@ class AeoGeoVisibilityService
     {
         $level = $scores['overall_score'] >= 75 ? 'strong' : ($scores['overall_score'] >= 50 ? 'developing' : 'early');
 
-        return "{$store->name} has {$level} AEO/GEO readiness with {$promptStats['covered']} covered prompts, {$promptStats['partial']} partial prompts, and {$promptStats['missing']} missing prompts.";
+        return "{$store->name} has {$level} source-content readiness with {$promptStats['covered']} covered prompts, {$promptStats['partial']} partial prompts, and {$promptStats['missing']} missing prompts. This is a heuristic content audit, not a live AI-platform ranking.";
     }
 
     private function promptStats(Collection $prompts): array
@@ -566,5 +586,14 @@ class AeoGeoVisibilityService
         $text = trim(preg_replace('/\s+/', ' ', html_entity_decode(strip_tags((string) $html))));
 
         return $text === '' ? 0 : str_word_count($text);
+    }
+
+    private function dataStatus(ShopifyStore $store): string
+    {
+        if (! $store->last_synced_at) {
+            return 'not_synced';
+        }
+
+        return $store->last_synced_at->lt(now()->subDay()) ? 'stale' : 'current';
     }
 }

@@ -1,4 +1,4 @@
-# GrowthShopHigh Module Reference
+# GrowShopHigh Module Reference
 
 This document is for internal use. It explains what each major module does, what data it depends on, and which parts of the codebase are responsible for it.
 
@@ -29,7 +29,7 @@ What happens:
 ## 2. AI Visibility
 
 Purpose:
-- Estimate whether the store content is ready for AI-first discovery across tools like ChatGPT, Gemini, Perplexity, and Claude.
+- Estimate whether synced store content contains evidence useful for answer-style discovery.
 
 Main data sources:
 - Store knowledge base
@@ -53,11 +53,11 @@ What happens:
   - source depth
   - policy/trust presence
   - content depth
-- Platform readiness cards are derived from those signals.
-- Prompt evidence rows are generated from store content and matched against platform readiness rules.
+- Content-preparation cards are derived from those signals.
+- Buyer-question evidence rows are generated from store content and matched against deterministic readiness rules.
 
 Important note:
-- This is currently heuristic plus AI-assisted scoring, not real ranking data from ChatGPT/Gemini APIs.
+- This is heuristic content-readiness scoring, not live inclusion, response, citation, or ranking data from any external AI platform.
 
 ## 3. Topics
 

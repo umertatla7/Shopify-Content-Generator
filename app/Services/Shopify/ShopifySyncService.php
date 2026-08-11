@@ -9,7 +9,6 @@ use App\Models\ShopifyCollection;
 use App\Models\ShopifyPage;
 use App\Models\ShopifyStore;
 use App\Models\ShopifySyncLog;
-use App\Services\Shopify\ShopifyReconnectRequiredException;
 use Illuminate\Support\Arr;
 use Throwable;
 
@@ -113,7 +112,7 @@ query SyncProducts($first: Int!, $after: String) {
       featuredImage { url }
       seo { title description }
       publishedAt
-      collections(first: 20) { nodes { id title handle } }
+      collections(first: 250) { nodes { id title handle } }
     }
     pageInfo { hasNextPage endCursor }
   }
@@ -181,6 +180,7 @@ query SyncCollections($first: Int!, $after: String) {
       descriptionHtml
       image { url }
       seo { title description }
+      productsCount { count precision }
       ruleSet { rules { column relation condition } }
     }
     pageInfo { hasNextPage endCursor }
@@ -219,12 +219,12 @@ GRAPHQL);
                     'account_id' => $store->account_id,
                     'title' => $node['title'] ?? 'Untitled collection',
                     'handle' => $node['handle'] ?? null,
-                    'url' => isset($node['handle']) ? rtrim($store->shop_url, '/').'/collections/'.$node['handle'] : null,
+                    'url' => isset($node['handle']) ? $store->storefrontUrl().'/collections/'.$node['handle'] : null,
                     'description' => $node['descriptionHtml'] ?? null,
                     'image_url' => Arr::get($node, 'image.url'),
                     'seo_title' => Arr::get($node, 'seo.title'),
                     'seo_description' => Arr::get($node, 'seo.description'),
-                    'product_count' => $collectionProductCounts[$node['id'] ?? ''] ?? null,
+                    'product_count' => Arr::get($node, 'productsCount.count', $collectionProductCounts[$node['id'] ?? ''] ?? null),
                     'rules' => Arr::get($node, 'ruleSet.rules', []),
                     'payload' => $node,
                     'last_synced_at' => now(),
@@ -337,8 +337,13 @@ query SyncPages($first: Int!, $after: String) {
 GRAPHQL);
 
         $count = 0;
+        $syncedPageIds = [];
 
         foreach ($pages as $page) {
+            if ($page['id'] ?? null) {
+                $syncedPageIds[] = $page['id'];
+            }
+
             ShopifyPage::query()->updateOrCreate(
                 [
                     'shopify_store_id' => $store->id,
@@ -348,7 +353,7 @@ GRAPHQL);
                     'account_id' => $store->account_id,
                     'title' => $page['title'] ?? 'Untitled page',
                     'handle' => $page['handle'] ?? null,
-                    'url' => isset($page['handle']) ? rtrim($store->shop_url, '/').'/pages/'.$page['handle'] : null,
+                    'url' => isset($page['handle']) ? $store->storefrontUrl().'/pages/'.$page['handle'] : null,
                     'body' => $page['body'] ?? null,
                     'summary' => $page['bodySummary'] ?? null,
                     'is_published' => (bool) ($page['isPublished'] ?? false),
@@ -359,6 +364,16 @@ GRAPHQL);
             );
 
             $count++;
+        }
+
+        $stalePages = ShopifyPage::query()
+            ->where('shopify_store_id', $store->id)
+            ->whereNotNull('shopify_page_id');
+
+        if ($syncedPageIds === []) {
+            $stalePages->delete();
+        } else {
+            $stalePages->whereNotIn('shopify_page_id', $syncedPageIds)->delete();
         }
 
         return $count;

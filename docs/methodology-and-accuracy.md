@@ -1,4 +1,4 @@
-# GrowthShopHigh Methodology, Accuracy, and Legal Notes
+# GrowShopHigh Methodology, Accuracy, and Legal Notes
 
 This document is for internal use.
 
@@ -429,15 +429,15 @@ Prompt evidence rows are generated from common question types such as:
 
 The system scores each prompt by checking whether current store content provides enough supporting evidence.
 
-### Platform readiness
+### Content preparation views
 
-Platform readiness cards are derived from grouped signals.
+Content preparation cards are derived from grouped source-content signals. They do not query or represent the named platforms.
 
 Examples:
-- ChatGPT readiness looks at answer-page coverage, brand clarity, and prompt coverage
-- Gemini readiness looks at technical readiness, collection source depth, and content depth
-- Perplexity readiness looks at citable content, policy/trust pages, and prompt coverage
-- Claude readiness looks at brand trust signals, product detail coverage, and source depth
+- Conversational-answer preparation looks at answer-page coverage, brand clarity, and question coverage
+- Search-grounded-answer preparation looks at technical readiness, collection source depth, and content depth
+- Citation-oriented preparation looks at citable content, policy/trust pages, and question coverage
+- Long-context-answer preparation looks at brand trust signals, product detail coverage, and source depth
 
 ## How accurate is it?
 
@@ -530,4 +530,3 @@ After this document, the next useful docs are:
 - an internal support SOP for each module
 - a pricing/cost model document by module and feature
 - a Shopify App Store claims checklist
-

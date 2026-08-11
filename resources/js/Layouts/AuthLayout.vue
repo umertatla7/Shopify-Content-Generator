@@ -1,13 +1,13 @@
 <script setup>
-const brandLogo = '/images/growthpilot-ai-logo.png';
+const brandLogo = '/images/growshophigh-app-icon.png';
 </script>
 
 <template>
     <div class="grid min-h-screen bg-zinc-50 lg:grid-cols-[1fr_460px]">
         <section class="hidden bg-zinc-950 p-10 text-white lg:flex lg:flex-col lg:justify-between">
             <div class="flex items-center gap-3">
-                <img :src="brandLogo" alt="SEO & AEO Content Generator" class="h-12 w-12 rounded-md object-cover object-left" />
-                <div class="font-bold">SEO & AEO Content Generator</div>
+                <img :src="brandLogo" alt="GrowShopHigh" class="h-12 w-12 rounded-md object-cover" />
+                <div class="font-bold">GrowShopHigh</div>
             </div>
             <div class="max-w-xl">
                 <h1 class="text-4xl font-bold leading-tight">AI content. Higher rankings. Real growth.</h1>

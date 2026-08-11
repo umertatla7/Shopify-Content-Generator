@@ -3,6 +3,10 @@ name = "GrowShopHigh"
 application_url = "https://app.growshophigh.com/shopify/app"
 embedded = true
 
+[access_scopes]
+scopes = "read_products,write_products,read_content,write_content"
+use_legacy_install_flow = true
+
 [auth]
 redirect_urls = ["https://app.growshophigh.com/shopify/oauth/callback"]
 

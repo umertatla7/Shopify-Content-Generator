@@ -43,6 +43,7 @@ use Illuminate\Support\Facades\Route;
 Route::get('/privacy-policy', [PublicPageController::class, 'privacy'])->name('public.privacy');
 Route::get('/terms-of-service', [PublicPageController::class, 'terms'])->name('public.terms');
 Route::get('/support', [PublicPageController::class, 'support'])->name('public.support');
+Route::get('/data-requests', [PublicPageController::class, 'dataRequests'])->name('public.data-requests');
 Route::get('/shopify/billing-guide', [PublicPageController::class, 'billingGuide'])->name('public.billing-guide');
 Route::get('/shopify/review-guide', [PublicPageController::class, 'reviewGuide'])->name('public.review-guide');
 

@@ -8,6 +8,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Support\Arr;
 
 class ShopifyStore extends Model
 {
@@ -113,5 +114,12 @@ class ShopifyStore extends Model
     public function latestVisibilityReport(): HasOne
     {
         return $this->hasOne(AeoGeoVisibilityReport::class)->latestOfMany();
+    }
+
+    public function storefrontUrl(): string
+    {
+        $primaryDomain = Arr::get($this->metadata, 'primaryDomain.url');
+
+        return rtrim((string) ($primaryDomain ?: $this->shop_url), '/');
     }
 }

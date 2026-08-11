@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\Blog;
+use App\Models\ShopifyPage;
 use App\Models\ShopifyStore;
 use App\Services\Shopify\ShopifyService;
 use App\Services\Shopify\ShopifySyncService;
@@ -354,6 +355,46 @@ class ShopifyGraphqlServiceTest extends TestCase
         $this->assertNull($missing->shopify_article_id);
         $this->assertNull($missing->published_url);
         $this->assertNotNull($missing->failure_message);
+    }
+
+    public function test_page_sync_removes_pages_deleted_from_shopify(): void
+    {
+        $store = $this->storeWithCredential([
+            'admin_api_access_token' => 'shpat_test_token',
+        ]);
+
+        ShopifyPage::query()->create([
+            'account_id' => $store->account_id,
+            'shopify_store_id' => $store->id,
+            'shopify_page_id' => 'gid://shopify/Page/deleted',
+            'title' => 'Deleted page',
+        ]);
+
+        Http::fake([
+            'https://acme.myshopify.com/admin/api/2026-04/graphql.json' => Http::response([
+                'data' => [
+                    'pages' => [
+                        'nodes' => [[
+                            'id' => 'gid://shopify/Page/current',
+                            'title' => 'Current page',
+                            'handle' => 'current-page',
+                            'body' => '<p>Current.</p>',
+                            'bodySummary' => 'Current.',
+                            'isPublished' => true,
+                            'publishedAt' => '2026-08-11T00:00:00Z',
+                            'updatedAt' => '2026-08-11T00:00:00Z',
+                        ]],
+                        'pageInfo' => ['hasNextPage' => false, 'endCursor' => null],
+                    ],
+                ],
+            ]),
+        ]);
+
+        $count = app(ShopifySyncService::class)->syncPages($store->fresh('credential'));
+
+        $this->assertSame(1, $count);
+        $this->assertDatabaseMissing('shopify_pages', ['shopify_page_id' => 'gid://shopify/Page/deleted']);
+        $this->assertDatabaseHas('shopify_pages', ['shopify_page_id' => 'gid://shopify/Page/current']);
     }
 
     private function storeWithCredential(array $credential): ShopifyStore

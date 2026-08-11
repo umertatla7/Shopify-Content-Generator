@@ -1,4 +1,4 @@
-# SEO & AEO Content Generator for Shopify
+# GrowShopHigh for Shopify
 
 Laravel 12 + Inertia/Vue SaaS foundation for connecting Shopify stores, syncing store data, generating SEO blog topics and drafts with AI, reviewing/editing content, scheduling, and one-click Shopify publishing.
 
@@ -75,10 +75,16 @@ Production `.env` values should be created on the server, not committed to git. 
 ```dotenv
 APP_ENV=production
 APP_DEBUG=false
-APP_URL=https://shopifyautomation.hafizejaz.com
+APP_URL=https://app.growshophigh.com
 DB_CONNECTION=sqlite
-DB_DATABASE=/home/u160003797/domains/hafizejaz.com/public_html/shopifyautomation/database/database.sqlite
+DB_DATABASE=/absolute/production/path/to/database/database.sqlite
 QUEUE_CONNECTION=database
 SESSION_DRIVER=database
 CACHE_STORE=database
+SHOPIFY_PUBLIC_APP_URL=https://app.growshophigh.com
+SHOPIFY_PUBLIC_APP_REDIRECT_URI=https://app.growshophigh.com/shopify/oauth/callback
+SHOPIFY_PUBLIC_APP_SCOPES=read_products,write_products,read_content,write_content
+APP_REVIEW_SUPPORT_EMAIL=support@growshophigh.com
+APP_REVIEW_LEGAL_EMAIL=legal@growshophigh.com
+APP_REVIEW_WEBSITE_URL=https://growshophigh.com
 ```

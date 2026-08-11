@@ -425,7 +425,7 @@ GRAPHQL, [
             return null;
         }
 
-        return rtrim($store->shop_url, '/')."/blogs/{$blogHandle}/{$articleHandle}";
+        return $store->storefrontUrl()."/blogs/{$blogHandle}/{$articleHandle}";
     }
 
     public function toGid(string $id, string $resource): string
@@ -570,7 +570,7 @@ GRAPHQL);
         $article = array_filter([
             'blogId' => $blogId,
             'title' => $blog->title,
-            'author' => ['name' => config('app.name', 'SEO & AEO Content Generator')],
+            'author' => ['name' => config('app.name', 'GrowShopHigh')],
             'handle' => $blog->slug,
             'body' => HtmlSanitizer::clean($blog->body),
             'summary' => HtmlSanitizer::clean($blog->excerpt),
