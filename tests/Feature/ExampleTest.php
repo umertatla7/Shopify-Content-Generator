@@ -27,6 +27,16 @@ class ExampleTest extends TestCase
         $response->assertDontSee('shopifycloud/app-bridge.js', false);
     }
 
+    public function test_direct_login_ignores_stale_embedded_session_context(): void
+    {
+        $response = $this
+            ->withSession(['shopify_context' => ['embedded' => true]])
+            ->get('/login');
+
+        $response->assertOk();
+        $response->assertDontSee('A valid Shopify shop context is required.', false);
+    }
+
     public function test_app_bridge_loads_only_with_complete_embedded_shopify_context(): void
     {
         config()->set('services.shopify.public_app_api_key', 'public-test-key');

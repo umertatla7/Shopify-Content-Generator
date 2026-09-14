@@ -109,18 +109,7 @@ class AuthenticateShopifySessionToken
 
     private function hasEmbeddedContext(Request $request): bool
     {
-        if ($request->boolean('embedded') || filled((string) $request->query('host', ''))) {
-            return true;
-        }
-
-        if (! $request->hasSession()) {
-            return false;
-        }
-
-        return filter_var(
-            $request->session()->get('shopify_context.embedded', false),
-            FILTER_VALIDATE_BOOL,
-        );
+        return $request->boolean('embedded') || filled((string) $request->query('host', ''));
     }
 
     private function requiresBearerToken(Request $request): bool
