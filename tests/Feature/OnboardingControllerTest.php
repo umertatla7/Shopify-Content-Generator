@@ -83,6 +83,34 @@ class OnboardingControllerTest extends TestCase
         $response->assertOk();
     }
 
+    public function test_empty_store_with_completed_sync_can_leave_onboarding(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount();
+
+        ShopifySyncLog::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'sync_type' => 'full',
+            'status' => 'completed',
+            'counts' => ['products' => 0, 'collections' => 0, 'pages' => 0, 'existing_blogs' => 0],
+            'started_at' => now()->subMinute(),
+            'completed_at' => now(),
+        ]);
+
+        $response = $this
+            ->withHeader('User-Agent', 'Shopify Test Browser')
+            ->withSession($this->verifiedShopifySession($account->id))
+            ->actingAs($user)
+            ->get('/dashboard?shop=acme.myshopify.com&host=test-host&embedded=1');
+
+        $response->assertOk();
+        $response->assertInertia(fn (Assert $page) => $page
+            ->component('Dashboard')
+            ->where('auth.setup.catalog_synced', true)
+            ->where('auth.setup.requires_catalog_sync', false)
+        );
+    }
+
     public function test_pages_using_latest_sync_log_render_without_ambiguous_columns(): void
     {
         [$user, $account, $store] = $this->makeCustomerAccount();

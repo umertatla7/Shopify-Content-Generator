@@ -3,6 +3,7 @@
 namespace App\Http\Middleware;
 
 use App\Models\ShopifyStore;
+use App\Support\CatalogAccess;
 use App\Support\PlanFeatureGate;
 use App\Support\ShopifyContext;
 use Illuminate\Http\Request;
@@ -48,9 +49,7 @@ class HandleInertiaRequests extends Middleware
                 ->latest('id')
                 ->first()
             : null;
-        $catalogSynced = $primaryStore
-            ? (($primaryStore->products_count + $primaryStore->collections_count + $primaryStore->pages_count + $primaryStore->existing_blogs_count) > 0)
-            : false;
+        $catalogSynced = CatalogAccess::hasSyncedCatalog($account);
         $shopifyContext = app(ShopifyContext::class)->props($request);
         $planAccess = PlanFeatureGate::moduleAccess($account);
 

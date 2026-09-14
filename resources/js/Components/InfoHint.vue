@@ -10,7 +10,7 @@ defineProps({
 </script>
 
 <template>
-    <span class="inline-flex align-middle text-zinc-400" :title="text">
-        <CircleHelp class="size-4" />
+    <span class="inline-flex align-middle text-zinc-600" role="img" tabindex="0" :aria-label="text" :title="text">
+        <CircleHelp class="size-4" aria-hidden="true" />
     </span>
 </template>

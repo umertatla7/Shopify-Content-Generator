@@ -15,10 +15,14 @@
         @apply bg-zinc-50 text-zinc-950;
     }
 
+    :focus-visible {
+        @apply outline-none ring-2 ring-teal-700 ring-offset-2;
+    }
+
     input,
     textarea,
     select {
-        @apply w-full rounded-md border border-zinc-300 bg-white px-3 py-2 text-sm text-zinc-950 shadow-sm outline-none transition focus:border-teal-600 focus:ring-2 focus:ring-teal-100;
+        @apply min-h-11 w-full rounded-md border border-zinc-400 bg-white px-3 py-2 text-sm text-zinc-950 shadow-sm outline-none transition focus:border-teal-700 focus:ring-2 focus:ring-teal-200;
     }
 
     textarea {
@@ -32,7 +36,7 @@
 
 @layer components {
     .btn {
-        @apply inline-flex h-9 items-center justify-center gap-2 rounded-md border border-transparent px-3 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
+        @apply inline-flex min-h-11 items-center justify-center gap-2 rounded-md border border-transparent px-4 text-sm font-semibold transition disabled:cursor-not-allowed disabled:opacity-50;
     }
 
     .btn-primary {
@@ -130,7 +134,7 @@
     }
 
     .editor-tool {
-        @apply inline-flex size-9 items-center justify-center rounded-md border border-zinc-200 bg-white text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-950;
+        @apply inline-flex min-h-11 min-w-11 items-center justify-center rounded-md border border-zinc-300 bg-white text-zinc-700 transition hover:bg-zinc-100 hover:text-zinc-950;
     }
 
     .blog-editor:empty::before {
@@ -180,5 +184,16 @@
 
     .blog-editor hr {
         @apply my-6 border-t border-zinc-200;
+    }
+}
+
+@media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+        scroll-behavior: auto !important;
+        animation-duration: 0.01ms !important;
+        animation-iteration-count: 1 !important;
+        transition-duration: 0.01ms !important;
     }
 }

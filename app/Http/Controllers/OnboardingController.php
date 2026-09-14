@@ -2,16 +2,15 @@
 
 namespace App\Http\Controllers;
 
-use App\Models\Plan;
 use App\Models\ShopifyStore;
-use App\Services\CreditService;
+use App\Support\CatalogAccess;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
 use Inertia\Response;
 
 class OnboardingController extends Controller
 {
-    public function __invoke(Request $request, CreditService $credits): Response
+    public function __invoke(Request $request): Response
     {
         $account = $request->user()->currentAccount;
         $accountId = $account?->id;
@@ -26,28 +25,13 @@ class OnboardingController extends Controller
                 ->first()
             : null;
 
-        $hasSyncedCatalog = $primaryStore
-            ? (($primaryStore->products_count + $primaryStore->collections_count + $primaryStore->pages_count) > 0)
-            : false;
+        $hasSyncedCatalog = CatalogAccess::hasSyncedCatalog($account);
 
         return Inertia::render('Onboarding/Index', [
-            'plans' => Plan::query()
-                ->where('is_active', true)
-                ->orderByRaw("case `key` when 'free' then 1 when 'starter' then 2 when 'growth' then 3 when 'pro' then 4 else 99 end")
-                ->orderBy('id')
-                ->get(),
-            'currentPlanKey' => $account?->plan_key ?? 'free',
-            'currentSubscription' => $account?->subscriptions()
-                ->with(['plan:id,key,name,monthly_price,shopify_billing_plan_handle', 'store:id,name,shop_domain'])
-                ->latest('id')
-                ->first(),
             'primaryStore' => $primaryStore,
-            'credits' => $credits->summary($account),
             'checklist' => [
                 'store_connected' => (bool) $primaryStore,
                 'catalog_synced' => $hasSyncedCatalog,
-                'free_plan_active' => ($account?->plan_key ?? 'free') === 'free',
-                'has_paid_subscription' => $account?->subscriptions()->whereIn('status', ['active', 'trialing', 'pending'])->exists() ?? false,
             ],
         ]);
     }

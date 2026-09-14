@@ -22,7 +22,8 @@ class CatalogAccess
                 $query->whereHas('products')
                     ->orWhereHas('collections')
                     ->orWhereHas('pages')
-                    ->orWhereHas('existingBlogs');
+                    ->orWhereHas('existingBlogs')
+                    ->orWhereHas('syncLogs', fn ($syncQuery) => $syncQuery->where('status', 'completed'));
             })
             ->exists();
     }
