@@ -20,6 +20,10 @@ class AuthenticateShopifySessionToken
 
     public function handle(Request $request, Closure $next): Response
     {
+        if ($this->isStandaloneAuthEntry($request)) {
+            $request->session()->forget(['shopify_context', 'shopify_verified_context']);
+        }
+
         $bearer = (string) $request->bearerToken();
         $embedded = $this->hasEmbeddedContext($request);
 
@@ -110,6 +114,14 @@ class AuthenticateShopifySessionToken
     private function hasEmbeddedContext(Request $request): bool
     {
         return $request->boolean('embedded') || filled((string) $request->query('host', ''));
+    }
+
+    private function isStandaloneAuthEntry(Request $request): bool
+    {
+        return $request->routeIs('login', 'register', 'password.*')
+            && ! $request->boolean('embedded')
+            && blank((string) $request->query('host', ''))
+            && blank((string) $request->query('shop', ''));
     }
 
     private function requiresBearerToken(Request $request): bool

@@ -35,6 +35,7 @@ class ExampleTest extends TestCase
 
         $response->assertOk();
         $response->assertDontSee('A valid Shopify shop context is required.', false);
+        $response->assertSessionMissing('shopify_context');
     }
 
     public function test_app_bridge_loads_only_with_complete_embedded_shopify_context(): void
