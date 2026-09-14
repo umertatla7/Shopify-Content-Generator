@@ -9,8 +9,9 @@ use App\Models\ShopifyStore;
 use App\Models\User;
 use App\Notifications\NewShopifySignupNotification;
 use App\Services\AccountProvisioningService;
-use App\Services\Shopify\ShopifyService;
 use App\Services\Shopify\ShopifyBillingService;
+use App\Services\Shopify\ShopifyService;
+use App\Services\Shopify\ShopifyWebhookRegistrar;
 use App\Support\ShopifyContext;
 use App\Support\ShopifySessionToken;
 use Illuminate\Contracts\View\View;
@@ -250,6 +251,7 @@ class ShopifyInstallController extends Controller
         ShopifyService $shopify,
         ShopifyContext $shopifyContext,
         AccountProvisioningService $accounts,
+        ShopifyWebhookRegistrar $webhooks,
     ): RedirectResponse|Response|View {
         $state = (string) $request->query('state', '');
         $sessionOauth = $request->session()->pull('shopify_oauth');
@@ -310,6 +312,10 @@ class ShopifyInstallController extends Controller
             $request->session()->regenerate();
 
             $store = $this->upsertInstalledStore($identity['account']->id, $identity['user']->id, $shop, $metadata, $tokenPayload);
+
+            if ((bool) config('services.shopify.register_webhooks', true)) {
+                $webhooks->register($store);
+            }
         } catch (RuntimeException $exception) {
             return redirect()->to($shopifyContext->decorate(route('stores.index'), $request))->withErrors([
                 'shopify' => $exception->getMessage(),

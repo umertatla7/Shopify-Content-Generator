@@ -74,6 +74,7 @@ return [
         'public_app_redirect_uri' => env('SHOPIFY_PUBLIC_APP_REDIRECT_URI'),
         'billing_test_mode' => env('SHOPIFY_BILLING_TEST_MODE', env('APP_ENV') !== 'production'),
         'manual_connection_mode' => env('SHOPIFY_MANUAL_CONNECTION_MODE', false),
+        'register_webhooks' => env('SHOPIFY_REGISTER_WEBHOOKS', env('APP_ENV') === 'production'),
     ],
 
     'app_review' => [

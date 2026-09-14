@@ -8,9 +8,11 @@ use App\Models\ShopifyPage;
 use App\Models\ShopifyStore;
 use App\Services\Shopify\ShopifyService;
 use App\Services\Shopify\ShopifySyncService;
+use App\Services\Shopify\ShopifyWebhookRegistrar;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
+use RuntimeException;
 use Tests\TestCase;
 
 class ShopifyGraphqlServiceTest extends TestCase
@@ -395,6 +397,97 @@ class ShopifyGraphqlServiceTest extends TestCase
         $this->assertSame(1, $count);
         $this->assertDatabaseMissing('shopify_pages', ['shopify_page_id' => 'gid://shopify/Page/deleted']);
         $this->assertDatabaseHas('shopify_pages', ['shopify_page_id' => 'gid://shopify/Page/current']);
+    }
+
+    public function test_webhook_registrar_reconciles_required_shop_webhooks(): void
+    {
+        config()->set('services.shopify.public_app_url', 'https://app.growshophigh.com');
+
+        $store = $this->storeWithCredential([
+            'admin_api_access_token' => 'shpat_test_token',
+        ]);
+
+        Http::fake([
+            'https://acme.myshopify.com/admin/api/2026-04/graphql.json' => Http::sequence()
+                ->push([
+                    'data' => [
+                        'webhookSubscriptions' => [
+                            'nodes' => [[
+                                'id' => 'gid://shopify/WebhookSubscription/1',
+                                'topic' => 'APP_UNINSTALLED',
+                                'uri' => 'https://old.example.com/webhooks',
+                            ]],
+                        ],
+                    ],
+                ])
+                ->push([
+                    'data' => [
+                        'webhookSubscriptionUpdate' => [
+                            'webhookSubscription' => [
+                                'id' => 'gid://shopify/WebhookSubscription/1',
+                                'topic' => 'APP_UNINSTALLED',
+                                'uri' => 'https://app.growshophigh.com/api/webhooks/shopify',
+                            ],
+                            'userErrors' => [],
+                        ],
+                    ],
+                ])
+                ->push([
+                    'data' => [
+                        'webhookSubscriptionCreate' => [
+                            'webhookSubscription' => [
+                                'id' => 'gid://shopify/WebhookSubscription/2',
+                                'topic' => 'APP_SUBSCRIPTIONS_UPDATE',
+                                'uri' => 'https://app.growshophigh.com/api/webhooks/shopify',
+                            ],
+                            'userErrors' => [],
+                        ],
+                    ],
+                ]),
+        ]);
+
+        app(ShopifyWebhookRegistrar::class)->register($store->fresh('credential'));
+
+        Http::assertSentCount(3);
+
+        $requests = collect(Http::recorded())->map(fn (array $record) => $record[0])->values();
+
+        $this->assertStringContainsString('GrowShopHighWebhookSubscriptions', $requests[0]->data()['query']);
+        $this->assertSame([
+            'id' => 'gid://shopify/WebhookSubscription/1',
+            'webhookSubscription' => ['uri' => 'https://app.growshophigh.com/api/webhooks/shopify'],
+        ], $requests[1]->data()['variables']);
+        $this->assertSame([
+            'topic' => 'APP_SUBSCRIPTIONS_UPDATE',
+            'webhookSubscription' => ['uri' => 'https://app.growshophigh.com/api/webhooks/shopify'],
+        ], $requests[2]->data()['variables']);
+    }
+
+    public function test_webhook_registrar_surfaces_shopify_validation_errors(): void
+    {
+        config()->set('services.shopify.public_app_url', 'https://app.growshophigh.com');
+
+        $store = $this->storeWithCredential([
+            'admin_api_access_token' => 'shpat_test_token',
+        ]);
+
+        Http::fake([
+            'https://acme.myshopify.com/admin/api/2026-04/graphql.json' => Http::sequence()
+                ->push(['data' => ['webhookSubscriptions' => ['nodes' => []]]])
+                ->push([
+                    'data' => [
+                        'webhookSubscriptionCreate' => [
+                            'webhookSubscription' => null,
+                            'userErrors' => [['field' => ['webhookSubscription', 'uri'], 'message' => 'URI is invalid']],
+                        ],
+                    ],
+                ]),
+        ]);
+
+        $this->expectException(RuntimeException::class);
+        $this->expectExceptionMessage('Shopify could not register the APP_UNINSTALLED webhook: URI is invalid');
+
+        app(ShopifyWebhookRegistrar::class)->register($store->fresh('credential'));
     }
 
     private function storeWithCredential(array $credential): ShopifyStore

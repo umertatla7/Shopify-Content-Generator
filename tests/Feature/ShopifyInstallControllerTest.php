@@ -8,6 +8,7 @@ use App\Models\Role;
 use App\Models\ShopifyStore;
 use App\Models\User;
 use App\Notifications\NewShopifySignupNotification;
+use App\Services\Shopify\ShopifyWebhookRegistrar;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Http;
@@ -173,8 +174,15 @@ class ShopifyInstallControllerTest extends TestCase
     {
         config()->set('services.shopify.public_app_api_key', 'shopify_key');
         config()->set('services.shopify.public_app_client_secret', 'shopify_secret');
+        config()->set('services.shopify.register_webhooks', true);
         config()->set('services.app_review.support_email', 'support@growshophigh.com');
         Notification::fake();
+
+        $this->mock(ShopifyWebhookRegistrar::class, function ($mock): void {
+            $mock->shouldReceive('register')
+                ->once()
+                ->with(\Mockery::on(fn (ShopifyStore $store): bool => $store->shop_domain === 'acme.myshopify.com'));
+        });
 
         Http::fake([
             'https://acme.myshopify.com/admin/oauth/access_token' => Http::response([
