@@ -29,14 +29,14 @@ class StoreAnalysisController extends Controller
             $this->extendExecutionLimit();
             $result = $analysis->analyze($store, $request->user());
 
-            return back()->with('status', $result->status === 'completed'
+            return redirect()->route('store-audit.index')->with('status', $result->status === 'completed'
                 ? 'Store analysis completed.'
                 : 'Store analysis failed: '.$result->error_message);
         }
 
         AnalyzeStoreJob::dispatch($store->id, $request->user()->id);
 
-        return back()->with('status', 'Store analysis queued.');
+        return redirect()->route('store-audit.index')->with('status', 'Store analysis queued.');
     }
 
     private function extendExecutionLimit(int $seconds = 120): void

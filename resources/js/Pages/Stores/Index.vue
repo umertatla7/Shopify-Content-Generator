@@ -1,8 +1,8 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, onBeforeUnmount, ref } from 'vue';
 import { Head, Link, router, useForm, usePage } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
-import { AlertTriangle, Brain, CheckCircle2, Gauge, ImageOff, MousePointerClick, Move, RefreshCw, Server, Timer, Trash2, X } from 'lucide-vue-next';
+import { AlertTriangle, Brain, CheckCircle2, Gauge, ImageOff, LoaderCircle, MousePointerClick, Move, RefreshCw, Server, Timer, Trash2, X } from 'lucide-vue-next';
 
 const props = defineProps({
     stores: Array,
@@ -28,6 +28,15 @@ const catalogSynced = computed(() => Boolean(setup.value.catalog_synced));
 const canShowConnectButton = computed(() => !primaryStore.value && !shopify.value.embedded);
 
 const showConnectForm = ref(false);
+const auditRunning = ref(false);
+const auditPhase = ref(0);
+let auditTimer = null;
+const auditSteps = [
+    { title: 'Checking storefront', detail: 'Reading homepage structure and technical signals.' },
+    { title: 'Reviewing content', detail: 'Checking products, collections, pages, and blogs.' },
+    { title: 'Measuring performance', detail: 'Collecting speed and Core Web Vitals data.' },
+    { title: 'Preparing your action plan', detail: 'Ranking the most useful fixes first.' },
+];
 
 const syncProgress = (store) => {
     const status = store.latest_sync_log?.status;
@@ -83,7 +92,23 @@ const connectWithShopify = () => oauthForm.get('/shopify/install/start', {
 });
 
 const sync = (store) => router.post(`/stores/${store.id}/sync`, {}, { preserveScroll: true });
-const analyze = (store) => router.post(`/stores/${store.id}/analysis`, {}, { preserveScroll: true });
+const analyze = (store) => {
+    if (auditRunning.value) return;
+    auditRunning.value = true;
+    auditPhase.value = 0;
+    auditTimer = window.setInterval(() => {
+        auditPhase.value = Math.min(auditSteps.length - 1, auditPhase.value + 1);
+    }, 6000);
+    router.post(`/stores/${store.id}/analysis`, {}, {
+        preserveScroll: false,
+        onFinish: () => {
+            window.clearInterval(auditTimer);
+            auditTimer = null;
+            auditRunning.value = false;
+        },
+    });
+};
+onBeforeUnmount(() => auditTimer && window.clearInterval(auditTimer));
 const remove = (store) => {
     if (confirm(`Remove ${store.name}?`)) {
         router.delete(`/stores/${store.id}`, { preserveScroll: true });
@@ -273,7 +298,7 @@ const formatBytes = (bytes) => {
                 Your Shopify store is already connected. Sync products, collections, pages, and blogs first, then Store Audit and the other content tools will unlock with real data.
             </div>
 
-            <section class="panel overflow-hidden">
+            <section v-if="!isAuditMode" class="panel overflow-hidden">
                 <div class="grid gap-4 p-4 lg:grid-cols-[1.2fr_.8fr]">
                     <div class="space-y-4">
                         <div class="inline-flex items-center gap-2 rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800">
@@ -335,6 +360,25 @@ const formatBytes = (bytes) => {
                         </div>
                     </div>
                 </div>
+            </section>
+
+            <section v-else class="panel flex flex-wrap items-center justify-between gap-4 p-4">
+                <div>
+                    <div class="flex flex-wrap items-center gap-2">
+                        <h2 class="text-base font-bold text-zinc-950">{{ primaryStore?.name ?? 'Store audit' }}</h2>
+                        <span v-if="primaryStore?.latest_analysis" class="badge badge-completed">Report ready</span>
+                    </div>
+                    <p class="mt-1 text-sm text-zinc-500">
+                        {{ primaryStore?.latest_analysis
+                            ? `Updated ${new Date(primaryStore.latest_analysis.completed_at || primaryStore.latest_analysis.updated_at).toLocaleString()}`
+                            : 'Run the first audit to see prioritized fixes.' }}
+                    </p>
+                </div>
+                <button v-if="primaryStore" class="btn btn-primary" type="button" :disabled="auditRunning" @click="analyze(primaryStore)">
+                    <RefreshCw v-if="auditRunning" class="size-4 animate-spin" />
+                    <Brain v-else class="size-4" />
+                    {{ auditRunning ? 'Audit running' : (primaryStore.latest_analysis ? 'Refresh audit' : 'Run audit') }}
+                </button>
             </section>
 
             <section v-if="showConnectForm" class="panel max-w-2xl">
@@ -426,14 +470,14 @@ const formatBytes = (bytes) => {
                 </div>
             </section>
 
-            <section class="panel">
-                <div class="panel-header">
-                    <h2 class="text-sm font-bold text-zinc-950">{{ isAuditMode ? 'Store audit data' : 'Connected store' }}</h2>
+            <section class="panel" :class="isAuditMode ? 'overflow-hidden' : ''">
+                <div v-if="!isAuditMode" class="panel-header">
+                    <h2 class="text-sm font-bold text-zinc-950">Connected store</h2>
                 </div>
                 <div class="table-wrap">
                     <table class="data-table">
-                        <thead>
-                            <tr>
+                        <thead v-if="!isAuditMode">
+                            <tr v-if="!isAuditMode">
                                 <th>Store</th>
                                 <th>Status</th>
                                 <th>Products</th>
@@ -447,7 +491,7 @@ const formatBytes = (bytes) => {
                         </thead>
                         <tbody>
                             <template v-for="store in props.stores" :key="store.id">
-                            <tr>
+                            <tr v-if="!isAuditMode">
                                 <td>
                                     <div class="font-semibold text-zinc-950">{{ store.name }}</div>
                                     <div class="text-xs text-zinc-500">{{ store.shop_domain }}</div>
@@ -493,8 +537,8 @@ const formatBytes = (bytes) => {
                                 </td>
                             </tr>
                             <tr v-if="isAuditMode && store.latest_analysis">
-                                <td colspan="9" class="!whitespace-normal bg-zinc-50">
-                                    <div class="space-y-4 rounded-md border border-zinc-200 bg-white p-4">
+                                <td colspan="9" class="!whitespace-normal bg-white !p-0">
+                                    <div class="space-y-4 bg-white p-4">
                                         <div class="flex flex-wrap items-start justify-between gap-3">
                                             <div>
                                                 <div class="flex flex-wrap items-center gap-2">
@@ -788,6 +832,13 @@ const formatBytes = (bytes) => {
                                     </div>
                                 </td>
                             </tr>
+                            <tr v-else-if="isAuditMode">
+                                <td colspan="9" class="!whitespace-normal !p-10 text-center">
+                                    <Brain class="mx-auto size-8 text-teal-700" />
+                                    <h3 class="mt-3 font-bold text-zinc-950">Your audit report will appear here</h3>
+                                    <p class="mt-1 text-sm text-zinc-500">Run the audit to check technical SEO, content, performance, and answer-engine readiness.</p>
+                                </td>
+                            </tr>
                             </template>
                             <tr v-if="!props.stores.length">
                                 <td colspan="9" class="text-zinc-500">No stores connected.</td>
@@ -796,6 +847,33 @@ const formatBytes = (bytes) => {
                     </table>
                 </div>
             </section>
+        </div>
+
+        <div v-if="auditRunning" class="fixed inset-0 z-[100] grid place-items-center bg-slate-950/55 p-4 backdrop-blur-sm" role="status" aria-live="polite" aria-label="Store audit in progress">
+            <div class="w-full max-w-xl overflow-hidden rounded-2xl border border-white/20 bg-white shadow-2xl">
+                <div class="bg-gradient-to-r from-teal-700 via-cyan-700 to-indigo-700 px-6 py-5 text-white">
+                    <div class="flex items-center gap-3">
+                        <div class="grid size-11 place-items-center rounded-xl bg-white/15"><Brain class="size-6" /></div>
+                        <div><h2 class="text-lg font-bold">Auditing {{ primaryStore?.name }}</h2><p class="text-sm text-cyan-50">You can stay on this page. The report will open automatically.</p></div>
+                    </div>
+                </div>
+                <div class="p-6">
+                    <div class="mb-5 h-2 overflow-hidden rounded-full bg-zinc-100">
+                        <div class="h-full rounded-full bg-gradient-to-r from-teal-600 to-indigo-600 transition-all duration-700" :style="{ width: `${((auditPhase + 1) / auditSteps.length) * 100}%` }" />
+                    </div>
+                    <ol class="space-y-3">
+                        <li v-for="(step, index) in auditSteps" :key="step.title" class="flex items-start gap-3 rounded-lg p-3" :class="index === auditPhase ? 'bg-teal-50' : ''">
+                            <div class="mt-0.5 grid size-7 shrink-0 place-items-center rounded-full text-xs font-bold" :class="index < auditPhase ? 'bg-emerald-600 text-white' : (index === auditPhase ? 'bg-teal-700 text-white' : 'bg-zinc-100 text-zinc-500')">
+                                <CheckCircle2 v-if="index < auditPhase" class="size-4" />
+                                <LoaderCircle v-else-if="index === auditPhase" class="size-4 animate-spin" />
+                                <span v-else>{{ index + 1 }}</span>
+                            </div>
+                            <div><div class="text-sm font-bold text-zinc-950">{{ step.title }}</div><div class="mt-0.5 text-xs text-zinc-500">{{ step.detail }}</div></div>
+                        </li>
+                    </ol>
+                    <p class="mt-5 text-center text-xs text-zinc-500">A full audit may take around one minute.</p>
+                </div>
+            </div>
         </div>
     </AppLayout>
 </template>
