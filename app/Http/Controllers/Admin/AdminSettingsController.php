@@ -143,6 +143,8 @@ class AdminSettingsController extends Controller
             'openai_model' => config('services.openai.model'),
             'openai_base_url' => config('services.openai.base_url'),
             'pagespeed_insights_api_key' => config('services.pagespeed.api_key'),
+            'dataforseo_login' => config('services.dataforseo.login'),
+            'dataforseo_password' => config('services.dataforseo.password'),
             'google_search_console_client_id' => config('services.google_search_console.client_id'),
             'google_search_console_client_secret' => config('services.google_search_console.client_secret'),
             'google_search_console_redirect_uri' => config('services.google_search_console.redirect_uri'),

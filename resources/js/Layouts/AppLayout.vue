@@ -4,6 +4,7 @@ import { Link, router, usePage } from '@inertiajs/vue3';
 import {
     Activity,
     Bot,
+    Telescope,
     BarChart3,
     CalendarClock,
     FileText,
@@ -91,6 +92,7 @@ const customerItems = computed(() => [
     { href: '/blogs?status=scheduled', label: 'Schedule', section: 'Content', icon: CalendarClock, show: permissions.value['blogs.approve'], locked: !planAccess.value.schedule },
     { href: '/rank-tracking', label: 'Keyword Tracking', section: 'Growth', icon: LineChart, show: true, locked: !planAccess.value.rank_tracking },
     { href: '/ai-visibility', label: 'AI Visibility', section: 'Growth', icon: Bot, show: true, locked: !planAccess.value.ai_visibility },
+    { href: '/competitors', label: 'Competitors', section: 'Growth', icon: Telescope, show: true, locked: !planAccess.value.competitors },
     { href: '/help', label: 'Support', section: 'Help', icon: LifeBuoy, show: true, locked: false },
 ]);
 

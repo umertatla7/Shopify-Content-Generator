@@ -22,6 +22,8 @@ class ProductContentController extends Controller
             'base_title' => ['required', 'string', 'max:255'],
             'base_description' => ['required', 'string', 'max:5000'],
             'description_style' => ['required', 'in:short,balanced,bullets,long'],
+            'use_search_research' => ['sometimes', 'boolean'],
+            'research_query' => ['nullable', 'string', 'max:300'],
         ]);
 
         try {

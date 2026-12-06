@@ -96,6 +96,11 @@ class ShopifyStore extends Model
         return $this->hasMany(StoreAnalysis::class);
     }
 
+    public function competitors(): HasMany
+    {
+        return $this->hasMany(Competitor::class);
+    }
+
     public function latestAnalysis(): HasOne
     {
         return $this->hasOne(StoreAnalysis::class)->latestOfMany();

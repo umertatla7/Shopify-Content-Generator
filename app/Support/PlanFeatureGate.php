@@ -18,6 +18,7 @@ class PlanFeatureGate
             ['key' => 'seo_reports', 'label' => 'AI Store Analysis', 'description' => 'Run and review store analysis reports and SEO opportunities.'],
             ['key' => 'rank_tracking', 'label' => 'Keyword Tracking', 'description' => 'Use Search Console mapping and tracked keyword monitoring.'],
             ['key' => 'ai_visibility', 'label' => 'AI Visibility', 'description' => 'Run prompt coverage, brand presence, and AI visibility reports.'],
+            ['key' => 'competitor_analysis', 'label' => 'Competitor analysis', 'description' => 'Discover competitors and compare organic search visibility.'],
             ['key' => 'image_optimization', 'label' => 'Image optimization', 'description' => 'Optimize Shopify media within the plan allowance.'],
             ['key' => 'image_alt_text', 'label' => 'Image alt text', 'description' => 'Generate image alt text within the plan allowance.'],
             ['key' => 'all_features', 'label' => 'All features', 'description' => 'Unlock every gated feature in the workspace.'],
@@ -38,6 +39,7 @@ class PlanFeatureGate
             'store_audit' => self::allowsAny($account, ['store_audit', 'basic_store_audit', 'seo_reports']),
             'rank_tracking' => self::allows($account, 'rank_tracking'),
             'ai_visibility' => self::allows($account, 'ai_visibility'),
+            'competitors' => self::allows($account, 'competitor_analysis'),
         ];
     }
 

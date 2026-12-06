@@ -12,6 +12,7 @@ const props = defineProps({
     collectionCreditCosts: Object,
     stores: Array,
     primaryStore: Object,
+    searchResearchConfigured: Boolean,
 });
 
 const selected = ref(null);
@@ -26,6 +27,8 @@ const faqText = ref('[]');
 const contentForm = ref({
     collection_brief: '',
     description_style: 'balanced',
+    use_search_research: false,
+    research_query: '',
     generated_description: '',
     generated_intro: '',
     generated_benefits: [],
@@ -141,6 +144,8 @@ const openCollection = (collection) => {
     contentForm.value = {
         collection_brief: plainDescription(collection.description),
         description_style: 'balanced',
+        use_search_research: false,
+        research_query: collection.title || '',
         generated_description: collection.generated_description || '',
         generated_intro: collection.generated_intro || '',
         generated_benefits: collection.generated_benefits ?? [],
@@ -173,6 +178,8 @@ const generateContent = async () => {
         const response = await window.axios.post(`/collections/${selected.value.id}/generate-content`, {
             collection_brief: contentForm.value.collection_brief,
             description_style: contentForm.value.description_style,
+            use_search_research: contentForm.value.use_search_research,
+            research_query: contentForm.value.research_query,
         }, { headers: { Accept: 'application/json' } });
 
         const collection = response.data.collection;
@@ -432,6 +439,7 @@ const changePerPage = (perPage) => {
                                 <div class="text-zinc-500">Description</div>
                                 <div class="font-semibold text-zinc-950">{{ descriptionStatus(selected) }}</div>
                             </div>
+
                             <div class="rounded-md bg-zinc-100 p-3">
                                 <div class="text-zinc-500">Products</div>
                                 <div class="font-semibold text-zinc-950">{{ selected.product_count ?? '-' }}</div>
@@ -485,6 +493,15 @@ const changePerPage = (perPage) => {
                                         <p v-if="!hasEnoughCredits" class="mt-2 text-xs font-semibold text-rose-700">Not enough credits for this collection generation.</p>
                                     </div>
                                 </div>
+                            </div>
+
+                            <div class="mt-3 rounded-md border border-violet-200 bg-violet-50 p-3">
+                                <label class="flex cursor-pointer items-start gap-3 text-sm font-semibold text-zinc-900">
+                                    <input v-model="contentForm.use_search_research" type="checkbox" class="mt-1" :disabled="!searchResearchConfigured" />
+                                    <span>Use Google search research <span class="block text-xs font-normal text-zinc-600">Review up to 3 result pages for topic coverage, questions, and word-count benchmarks. Your collection facts remain the source of truth.</span></span>
+                                </label>
+                                <input v-if="contentForm.use_search_research" v-model="contentForm.research_query" class="mt-3" placeholder="Search query, for example: fine jewelry gifts" />
+                                <p v-if="!searchResearchConfigured" class="mt-2 text-xs text-zinc-500">Admin must connect DataForSEO before this option can run.</p>
                             </div>
 
                             <div class="mt-4 flex flex-wrap gap-2">

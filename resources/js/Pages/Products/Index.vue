@@ -15,6 +15,7 @@ const props = defineProps({
     stores: Array,
     primaryStore: Object,
     filterOptions: Object,
+    searchResearchConfigured: Boolean,
 });
 
 const selected = ref(null);
@@ -28,6 +29,8 @@ const contentForm = ref({
     base_title: '',
     base_description: '',
     description_style: 'balanced',
+    use_search_research: false,
+    research_query: '',
     generated_title: '',
     generated_description: '',
     generated_seo_title: '',
@@ -140,6 +143,8 @@ const openProduct = (product) => {
         base_title: product.generated_title || product.title || '',
         base_description: plainDescription(product.generated_description || product.description || ''),
         description_style: product.generated_description_style || 'balanced',
+        use_search_research: false,
+        research_query: product.title || '',
         generated_title: product.generated_title || '',
         generated_description: product.generated_description || '',
         generated_seo_title: product.generated_seo_title || '',
@@ -169,6 +174,8 @@ const generateContent = async () => {
             base_title: contentForm.value.base_title,
             base_description: contentForm.value.base_description,
             description_style: contentForm.value.description_style,
+            use_search_research: contentForm.value.use_search_research,
+            research_query: contentForm.value.research_query,
         }, { headers: { Accept: 'application/json' } });
 
         const product = response.data.product;
@@ -528,6 +535,15 @@ const changePerPage = (perPage) => {
                                     class="min-h-28"
                                     placeholder="Example: 925 silver hoop earrings, lightweight, daily wear, gift box included if true..."
                                 />
+                            </div>
+
+                            <div class="mt-3 rounded-md border border-violet-200 bg-violet-50 p-3">
+                                <label class="flex cursor-pointer items-start gap-3 text-sm font-semibold text-zinc-900">
+                                    <input v-model="contentForm.use_search_research" type="checkbox" class="mt-1" :disabled="!searchResearchConfigured" />
+                                    <span>Use Google search research <span class="block text-xs font-normal text-zinc-600">Compare up to 3 result pages for coverage and length. Product facts still come only from your Shopify data and knowledge base.</span></span>
+                                </label>
+                                <input v-if="contentForm.use_search_research" v-model="contentForm.research_query" class="mt-3" placeholder="Search query, for example: lab grown diamond earrings" />
+                                <p v-if="!searchResearchConfigured" class="mt-2 text-xs text-zinc-500">Admin must connect DataForSEO before this option can run.</p>
                             </div>
 
                             <div class="mt-3 rounded-md border border-zinc-200 bg-white p-3 text-sm">

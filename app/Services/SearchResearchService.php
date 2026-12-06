@@ -1,0 +1,89 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Str;
+
+class SearchResearchService
+{
+    public function __construct(private readonly DataForSeoService $search) {}
+
+    public function configured(): bool
+    {
+        return $this->search->configured();
+    }
+
+    public function research(string $query, ?string $ownDomain = null): array
+    {
+        $sources = collect($this->search->organicResults($query, 10))
+            ->reject(fn (array $result): bool => $ownDomain && $this->domain($result['url'] ?? '') === $this->domain($ownDomain))
+            ->filter(fn (array $result): bool => $this->safePublicUrl($result['url'] ?? ''))
+            ->take(3)
+            ->map(function (array $result): array {
+                $page = $this->pageFacts((string) $result['url']);
+
+                return [
+                    'title' => $result['title'] ?? $page['title'],
+                    'url' => $result['url'],
+                    'domain' => $this->domain((string) $result['url']),
+                    'word_count' => $page['word_count'],
+                    'headings' => $page['headings'],
+                    'search_summary' => Str::limit((string) ($result['description'] ?? ''), 300),
+                ];
+            })->values();
+
+        $counts = $sources->pluck('word_count')->filter(fn ($count) => $count > 0)->sort()->values();
+
+        return [
+            'query' => $query,
+            'sources' => $sources->all(),
+            'target_word_count' => $counts->isEmpty() ? null : (int) $counts->get((int) floor(($counts->count() - 1) / 2)),
+            'rule' => 'Sources are used only for topic coverage, structure, and length benchmarks. Store facts remain the source of truth.',
+        ];
+    }
+
+    private function pageFacts(string $url): array
+    {
+        try {
+            $response = Http::withHeaders(['User-Agent' => 'GrowShopHighResearch/1.0'])
+                ->withOptions(['allow_redirects' => false])->connectTimeout(5)->timeout(10)->get($url);
+            if (! $response->successful() || ! str_contains(strtolower((string) $response->header('Content-Type')), 'text/html')) {
+                return ['title' => null, 'word_count' => 0, 'headings' => []];
+            }
+            $html = Str::limit($response->body(), 750000, '');
+            preg_match('/<title[^>]*>(.*?)<\/title>/is', $html, $title);
+            preg_match_all('/<h[1-3][^>]*>(.*?)<\/h[1-3]>/is', $html, $headings);
+            $text = preg_replace('/\s+/', ' ', strip_tags(preg_replace('/<(script|style|nav|footer)[^>]*>.*?<\/\1>/is', ' ', $html)));
+
+            return [
+                'title' => isset($title[1]) ? html_entity_decode(trim(strip_tags($title[1]))) : null,
+                'word_count' => str_word_count((string) $text),
+                'headings' => collect($headings[1] ?? [])->map(fn ($value) => Str::limit(trim(strip_tags(html_entity_decode($value))), 120))->filter()->take(8)->values()->all(),
+            ];
+        } catch (\Throwable) {
+            return ['title' => null, 'word_count' => 0, 'headings' => []];
+        }
+    }
+
+    private function safePublicUrl(string $url): bool
+    {
+        $parts = parse_url($url);
+        if (! in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true) || blank($parts['host'] ?? null)) return false;
+        $host = strtolower((string) $parts['host']);
+        if ($host === 'localhost' || str_ends_with($host, '.local')) return false;
+        if (filter_var($host, FILTER_VALIDATE_IP)) return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        $addresses = gethostbynamel($host) ?: [];
+        if ($addresses === []) return false;
+        foreach ($addresses as $ip) {
+            if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return false;
+        }
+        return true;
+    }
+
+    private function domain(string $url): string
+    {
+        $host = parse_url(str_contains($url, '://') ? $url : 'https://'.$url, PHP_URL_HOST);
+        return preg_replace('/^www\./', '', strtolower((string) $host));
+    }
+}

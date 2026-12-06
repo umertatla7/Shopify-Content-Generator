@@ -22,6 +22,8 @@ class CollectionContentController extends Controller
         $validated = $request->validate([
             'collection_brief' => ['nullable', 'string', 'max:5000'],
             'description_style' => ['required', 'in:short,balanced,long'],
+            'use_search_research' => ['sometimes', 'boolean'],
+            'research_query' => ['nullable', 'string', 'max:300'],
         ]);
 
         try {

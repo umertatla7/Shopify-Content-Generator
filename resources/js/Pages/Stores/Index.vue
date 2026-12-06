@@ -99,6 +99,13 @@ const listItems = (value) => {
 const reportSection = (store, key) => analysisResponse(store)[key] ?? {};
 const reportScore = (store, key) => reportSection(store, key).score ?? '-';
 const advancedAudit = (store) => analysisResponse(store).advanced_audit ?? {};
+const topAuditFixes = (store) => collectAuditChecks(store)
+    .filter((check) => ['failed', 'warning'].includes(String(check.status)))
+    .sort((a, b) => (a.status === 'failed' ? -1 : 1) - (b.status === 'failed' ? -1 : 1))
+    .slice(0, 3);
+function collectAuditChecks(store) {
+    return (advancedAudit(store).groups ?? []).flatMap((group) => (group.checks ?? []).map((check) => ({ ...check, group: group.label })));
+}
 const performanceReport = (store) => analysisResponse(store).performance_report ?? {};
 const devicePerformance = (store, device = 'mobile') => {
     const report = performanceReport(store);
@@ -241,10 +248,10 @@ const formatBytes = (bytes) => {
         <template #title>{{ pageTitle }}</template>
 
         <div class="space-y-6">
-            <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-center justify-end gap-3">
                 <div>
-                    <h2 class="text-base font-bold text-zinc-950">{{ pageTitle }}</h2>
-                    <p class="text-sm text-zinc-500">{{ pageDescription }}</p>
+                    <h2 v-if="!isAuditMode" class="text-base font-bold text-zinc-950">{{ pageTitle }}</h2>
+                    <p v-if="!isAuditMode" class="text-sm text-zinc-500">{{ pageDescription }}</p>
                 </div>
                 <div class="flex flex-wrap gap-2">
                     <button v-if="!isAuditMode && canShowConnectButton" class="btn btn-primary" type="button" @click="showConnectForm = !showConnectForm">
@@ -494,10 +501,10 @@ const formatBytes = (bytes) => {
                                                     <h3 class="text-sm font-bold text-zinc-950">Store audit report</h3>
                                                     <span class="badge" :class="`badge-${store.latest_analysis.status}`">{{ store.latest_analysis.status }}</span>
                                                 </div>
-                                                <p class="mt-1 max-w-3xl text-xs text-zinc-500">
-                                                    {{ store.latest_analysis.niche || analysisResponse(store).niche || 'Store niche pending' }}
-                                                    <span v-if="analysisResponse(store).target_audience"> - {{ analysisResponse(store).target_audience }}</span>
-                                                </p>
+                                                <div class="mt-2 flex flex-wrap gap-2 text-xs text-zinc-600">
+                                                    <span class="rounded-full bg-zinc-100 px-2.5 py-1">{{ store.latest_analysis.niche || analysisResponse(store).niche || 'Store profile pending' }}</span>
+                                                    <span class="rounded-full bg-zinc-100 px-2.5 py-1">Updated {{ new Date(store.latest_analysis.completed_at || store.latest_analysis.updated_at).toLocaleDateString() }}</span>
+                                                </div>
                                             </div>
                                             <div class="grid grid-cols-4 gap-2 text-center text-xs">
                                                 <div class="rounded-md bg-zinc-50 px-3 py-2">
@@ -519,25 +526,17 @@ const formatBytes = (bytes) => {
                                             </div>
                                         </div>
 
-                                        <div class="rounded-lg border border-sky-200 bg-sky-50 p-3 text-xs leading-5 text-sky-900">
-                                            <div class="font-bold">How to read this audit</div>
-                                            <p class="mt-1">
-                                                Counts and coverage scores come from the latest Shopify sync and measured homepage crawl. AI adds interpretations only; it cannot replace measured values. These readiness scores do not predict rankings, traffic, sales, indexing, or AI citations.
-                                            </p>
-                                            <p class="mt-1 font-semibold">
-                                                Source data: {{ analysisResponse(store).methodology?.data_status === 'current' ? 'current' : (analysisResponse(store).methodology?.data_status === 'stale' ? 'older than 24 hours — sync again' : 'not synced') }}
-                                                · Method {{ analysisResponse(store).methodology?.version || 'store-audit-v3' }}
-                                            </p>
-                                        </div>
+                                        <details class="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
+                                            <summary class="cursor-pointer font-semibold">Data quality and methodology</summary>
+                                            <p class="mt-2 leading-5">Shopify sync and crawl data are measured; AI only explains the findings. Scores are readiness indicators, not ranking or sales forecasts.</p>
+                                            <p class="mt-1 font-semibold">Data: {{ analysisResponse(store).methodology?.data_status || 'not synced' }} · {{ analysisResponse(store).methodology?.version || 'store-audit-v3' }}</p>
+                                        </details>
 
                                         <section v-if="advancedAudit(store).groups?.length" class="overflow-hidden rounded-xl border border-indigo-200 bg-gradient-to-br from-slate-950 via-indigo-950 to-violet-950 text-white shadow-sm">
                                             <div class="grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
                                                 <div>
-                                                    <div class="text-xs font-bold uppercase tracking-[0.16em] text-cyan-300">Advanced audit coverage</div>
-                                                    <h4 class="mt-2 text-xl font-bold">Measured facts, clearly separated from planned checks</h4>
-                                                    <p class="mt-2 max-w-3xl text-sm leading-6 text-indigo-100">
-                                                        Every result includes its evidence, source, and a practical next action. Checks marked “Not tested” are not treated as problems.
-                                                    </p>
+                                                    <div class="text-xs font-bold uppercase tracking-[0.16em] text-cyan-300">Audit at a glance</div>
+                                                    <h4 class="mt-2 text-xl font-bold">Fix the highest-impact issues first</h4>
                                                 </div>
                                                 <div class="grid grid-cols-2 gap-2 text-center sm:grid-cols-4 lg:min-w-[28rem]">
                                                     <div class="rounded-lg border border-emerald-300/30 bg-emerald-400/10 p-3">
@@ -559,6 +558,15 @@ const formatBytes = (bytes) => {
                                                 </div>
                                             </div>
 
+                                            <div v-if="topAuditFixes(store).length" class="border-t border-white/10 px-5 py-4">
+                                                <div class="mb-2 text-xs font-bold uppercase tracking-wide text-indigo-200">Top actions</div>
+                                                <ol class="grid gap-2 lg:grid-cols-3">
+                                                    <li v-for="(check, index) in topAuditFixes(store)" :key="check.id" class="rounded-lg bg-white/10 p-3 text-sm">
+                                                        <span class="font-bold text-cyan-300">{{ index + 1 }}.</span> {{ check.recommendation }}
+                                                    </li>
+                                                </ol>
+                                            </div>
+
                                             <div class="grid gap-4 bg-slate-50 p-4 text-slate-950 xl:grid-cols-2">
                                                 <article
                                                     v-for="(group, groupIndex) in advancedAudit(store).groups"
@@ -568,7 +576,6 @@ const formatBytes = (bytes) => {
                                                 >
                                                     <div class="border-b border-slate-200 p-4">
                                                         <h5 class="font-bold text-slate-950">{{ group.label }}</h5>
-                                                        <p class="mt-1 text-xs leading-5 text-slate-600">{{ group.description }}</p>
                                                     </div>
                                                     <div class="divide-y divide-slate-100">
                                                         <details v-for="check in group.checks" :key="check.id" class="group px-4 py-3">
@@ -659,7 +666,7 @@ const formatBytes = (bytes) => {
                                                 </div>
                                             </div>
 
-                                            <div class="mt-4 grid gap-4 lg:grid-cols-2">
+                                            <div class="mt-4">
                                                 <div class="rounded-md border border-zinc-200 bg-zinc-50 p-3">
                                                     <div class="mb-2 flex items-center gap-2 text-xs font-bold uppercase text-zinc-500">
                                                         <AlertTriangle class="size-4 text-amber-700" />
@@ -669,20 +676,12 @@ const formatBytes = (bytes) => {
                                                         <li v-for="item in listItems(analysisResponse(store).speed_issues).slice(0, 5)" :key="item" class="break-words">- {{ item }}</li>
                                                     </ul>
                                                 </div>
-                                                <div class="rounded-md border border-zinc-200 bg-zinc-50 p-3">
-                                                    <div class="mb-2 flex items-center gap-2 text-xs font-bold uppercase text-zinc-500">
-                                                        <CheckCircle2 class="size-4 text-emerald-700" />
-                                                        Priority actions
-                                                    </div>
-                                                    <ul class="space-y-1 text-sm text-zinc-700">
-                                                        <li v-for="item in listItems(analysisResponse(store).priority_actions).slice(0, 6)" :key="item" class="break-words">- {{ item }}</li>
-                                                    </ul>
-                                                    <p v-if="store.latest_analysis.error_message" class="mt-2 text-xs text-amber-700">{{ store.latest_analysis.error_message }}</p>
-                                                </div>
                                             </div>
                                         </section>
 
-                                        <div class="grid gap-3 xl:grid-cols-2">
+                                        <details class="rounded-lg border border-zinc-200 bg-white">
+                                            <summary class="cursor-pointer px-4 py-3 text-sm font-bold text-zinc-900">Supporting content measurements</summary>
+                                        <div class="grid gap-3 border-t border-zinc-200 p-4 xl:grid-cols-2">
                                             <div class="rounded-md border border-zinc-200 p-3">
                                                 <h4 class="text-xs font-bold uppercase text-zinc-500">Homepage issues</h4>
                                                 <div class="mt-2 grid gap-2 text-xs sm:grid-cols-3">
@@ -784,6 +783,7 @@ const formatBytes = (bytes) => {
                                                 </div>
                                             </div>
                                         </div>
+                                        </details>
 
                                     </div>
                                 </td>

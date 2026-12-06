@@ -6,6 +6,7 @@ use App\Models\Product;
 use App\Models\ShopifyStore;
 use App\Services\CreditService;
 use App\Services\PlanLimitService;
+use App\Services\SearchResearchService;
 use App\Support\PlanFeatureGate;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -13,7 +14,7 @@ use Inertia\Response;
 
 class ProductController extends Controller
 {
-    public function index(Request $request, CreditService $credits, PlanLimitService $planLimits): Response
+    public function index(Request $request, CreditService $credits, PlanLimitService $planLimits, SearchResearchService $research): Response
     {
         $accountId = $request->user()->current_account_id;
 
@@ -60,6 +61,7 @@ class ProductController extends Controller
                 'bullets' => $credits->productContentCost('bullets'),
                 'long' => $credits->productContentCost('long'),
             ],
+            'searchResearchConfigured' => $research->configured(),
             'stores' => ShopifyStore::forAccount($accountId)->orderBy('name')->get(['id', 'name']),
             'primaryStore' => ShopifyStore::query()
                 ->forAccount($accountId)

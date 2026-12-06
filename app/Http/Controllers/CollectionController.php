@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\ShopifyCollection;
 use App\Models\ShopifyStore;
 use App\Services\CreditService;
+use App\Services\SearchResearchService;
 use App\Support\PlanFeatureGate;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -12,7 +13,7 @@ use Inertia\Response;
 
 class CollectionController extends Controller
 {
-    public function index(Request $request, CreditService $credits): Response
+    public function index(Request $request, CreditService $credits, SearchResearchService $research): Response
     {
         $accountId = $request->user()->current_account_id;
 
@@ -59,6 +60,7 @@ class CollectionController extends Controller
                 'balanced' => $credits->collectionContentCost('balanced'),
                 'long' => $credits->collectionContentCost('long'),
             ],
+            'searchResearchConfigured' => $research->configured(),
             'stores' => ShopifyStore::forAccount($accountId)->orderBy('name')->get(['id', 'name']),
             'primaryStore' => ShopifyStore::query()
                 ->forAccount($accountId)

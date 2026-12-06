@@ -26,6 +26,7 @@ use App\Http\Controllers\BlogTopicController;
 use App\Http\Controllers\BlogWorkflowController;
 use App\Http\Controllers\CollectionContentController;
 use App\Http\Controllers\CollectionController;
+use App\Http\Controllers\CompetitorController;
 use App\Http\Controllers\DashboardController;
 use App\Http\Controllers\OnboardingController;
 use App\Http\Controllers\ProductContentController;
@@ -125,6 +126,12 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/collections', [CollectionController::class, 'index'])->name('collections.index');
     Route::post('/collections/{collection}/generate-content', [CollectionContentController::class, 'generate'])->name('collections.generate-content');
     Route::post('/collections/{collection}/push-content', [CollectionContentController::class, 'push'])->name('collections.push-content');
+
+    Route::get('/competitors', [CompetitorController::class, 'index'])->name('competitors.index');
+    Route::post('/competitors', [CompetitorController::class, 'store'])->name('competitors.store');
+    Route::post('/competitors/discover', [CompetitorController::class, 'discover'])->name('competitors.discover');
+    Route::post('/competitors/{competitor}/analyze', [CompetitorController::class, 'analyze'])->name('competitors.analyze');
+    Route::delete('/competitors/{competitor}', [CompetitorController::class, 'destroy'])->name('competitors.destroy');
 
     Route::get('/rank-tracking', [SearchConsoleController::class, 'index'])->name('rank-tracking.index');
     Route::get('/search-console/connect', [SearchConsoleController::class, 'connect'])->name('search-console.connect');

@@ -133,6 +133,12 @@ return [
         'timeout' => env('PAGESPEED_INSIGHTS_TIMEOUT', 45),
     ],
 
+    'dataforseo' => [
+        'base_url' => env('DATAFORSEO_BASE_URL', 'https://api.dataforseo.com'),
+        'login' => env('DATAFORSEO_LOGIN'),
+        'password' => env('DATAFORSEO_PASSWORD'),
+    ],
+
     'google_search_console' => [
         'client_id' => env('GOOGLE_SEARCH_CONSOLE_CLIENT_ID'),
         'client_secret' => env('GOOGLE_SEARCH_CONSOLE_CLIENT_SECRET'),

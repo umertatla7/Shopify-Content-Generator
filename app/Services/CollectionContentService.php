@@ -15,6 +15,7 @@ class CollectionContentService
     public function __construct(
         private readonly AIProviderService $ai,
         private readonly CreditService $credits,
+        private readonly SearchResearchService $research,
     ) {}
 
     public function generate(ShopifyCollection $collection, array $input, ?User $user = null): ShopifyCollection
@@ -25,7 +26,10 @@ class CollectionContentService
 
         $this->credits->ensure($collection->account_id, $creditCost, 'collection content generation');
 
-        $prompt = $this->prompt($collection, $input, $style);
+        $research = ! empty($input['use_search_research'])
+            ? $this->research->research($input['research_query'] ?: $collection->title, $collection->store->storefrontUrl())
+            : null;
+        $prompt = $this->prompt($collection, $input, $style, $research);
 
         $collection->update([
             'generation_status' => 'running',
@@ -46,6 +50,7 @@ class CollectionContentService
             'metadata' => [
                 'description_style' => $style,
                 'credit_cost' => $creditCost,
+                'search_research' => $research,
             ],
             'started_at' => now(),
         ]);
@@ -112,12 +117,12 @@ class CollectionContentService
         return $collection->refresh();
     }
 
-    private function prompt(ShopifyCollection $collection, array $input, string $style): string
+    private function prompt(ShopifyCollection $collection, array $input, string $style, ?array $research): string
     {
         $store = $collection->store;
         $knowledgeBase = $store->knowledgeBase;
 
-        return 'Generate Shopify collection page content for SEO and AEO. Return valid JSON only with keys: description_html, intro, benefits, faq, meta_title, meta_description, suggested_handle, aeo_content. Do not invent product materials, certifications, shipping promises, warranties, or discounts unless they are present in the provided collection/store data. '.
+        return 'Generate Shopify collection page content for SEO and AEO. Return valid JSON only with keys: description_html, intro, benefits, faq, meta_title, meta_description, suggested_handle, aeo_content. Collection data, merchant notes, related products, and the store knowledge base are the only sources of factual claims. Search research may guide coverage, structure, questions, and approximate length only. Never copy phrases, mention competitors, or import claims from research pages. Do not invent materials, certifications, shipping promises, warranties, or discounts. '.
             json_encode([
                 'description_style' => $style,
                 'style_rules' => $this->styleRules($style),
@@ -144,6 +149,7 @@ class CollectionContentService
                     ->limit(12)
                     ->get(['title', 'product_type', 'vendor', 'seo_title', 'seo_description'])
                     ->toArray(),
+                'search_research' => $research,
             ]);
     }
 

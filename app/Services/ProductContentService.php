@@ -16,6 +16,7 @@ class ProductContentService
     public function __construct(
         private readonly AIProviderService $ai,
         private readonly CreditService $credits,
+        private readonly SearchResearchService $research,
     ) {}
 
     public function generate(Product $product, array $input, ?User $user = null): Product
@@ -26,7 +27,10 @@ class ProductContentService
 
         $this->credits->ensure($product->account_id, $creditCost, 'product content generation');
 
-        $prompt = $this->prompt($product, $input, $style);
+        $research = ! empty($input['use_search_research'])
+            ? $this->research->research($input['research_query'] ?: ($input['base_title'] ?: $product->title), $product->store->storefrontUrl())
+            : null;
+        $prompt = $this->prompt($product, $input, $style, $research);
 
         $product->update([
             'content_generation_status' => 'running',
@@ -47,6 +51,7 @@ class ProductContentService
             'metadata' => [
                 'description_style' => $style,
                 'credit_cost' => $creditCost,
+                'search_research' => $research,
             ],
             'started_at' => now(),
         ]);
@@ -110,12 +115,12 @@ class ProductContentService
         return $product->refresh();
     }
 
-    private function prompt(Product $product, array $input, string $style): string
+    private function prompt(Product $product, array $input, string $style, ?array $research): string
     {
         $store = $product->store;
         $knowledgeBase = $store->knowledgeBase;
 
-        return 'Generate an SEO-friendly Shopify product title and product description. Return valid JSON only with keys: title, description_html, seo_title, seo_description. Do not invent materials, gemstones, sizes, warranties, or shipping promises unless the provided product/customer details mention them. Use the customer details as the source of truth and improve clarity, SEO, and buying confidence. '.
+        return 'Generate an SEO-friendly Shopify product title and product description. Return valid JSON only with keys: title, description_html, seo_title, seo_description. Product data, merchant details, and the store knowledge base are the only sources of factual claims. Search research may guide topic coverage, structure, and approximate length only. Never copy phrases, mention competitors, or infer specifications from research pages. Do not invent materials, gemstones, sizes, warranties, or shipping promises. '.
             json_encode([
                 'description_style' => $style,
                 'style_rules' => $this->styleRules($style),
@@ -144,6 +149,7 @@ class ProductContentService
                 ] : null,
                 'image_hint' => $product->image_url ? 'Product image is available in Shopify sync.' : null,
                 'payload_context' => Arr::only($product->payload ?? [], ['handle', 'status', 'onlineStoreUrl']),
+                'search_research' => $research,
             ]);
     }
 
