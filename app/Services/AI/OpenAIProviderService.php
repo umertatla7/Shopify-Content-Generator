@@ -18,7 +18,8 @@ class OpenAIProviderService implements AIProviderInterface
             throw new RuntimeException('OPENAI_API_KEY is not configured.');
         }
 
-        $model = $options['model'] ?? $this->settings->get('openai_model', config('services.openai.model', 'gpt-4.1-mini'));
+        $model = $options['model'] ?? $this->settings->get('openai_model', config('services.openai.model', 'gpt-5.4-mini'));
+        $modernModel = $this->usesModernCompletionParameters($model);
 
         $payload = [
             'model' => $model,
@@ -29,14 +30,17 @@ class OpenAIProviderService implements AIProviderInterface
                 ],
                 ['role' => 'user', 'content' => $prompt],
             ],
-            'temperature' => $options['temperature'] ?? 0.6,
             'response_format' => ['type' => 'json_object'],
         ];
+
+        if (! $modernModel) {
+            $payload['temperature'] = $options['temperature'] ?? 0.6;
+        }
 
         $maxTokens = $options['max_tokens'] ?? config('services.openai.max_tokens');
 
         if ($maxTokens) {
-            $payload['max_tokens'] = (int) $maxTokens;
+            $payload[$modernModel ? 'max_completion_tokens' : 'max_tokens'] = (int) $maxTokens;
         }
 
         $response = Http::withToken($apiKey)
@@ -53,5 +57,10 @@ class OpenAIProviderService implements AIProviderInterface
             'model' => $response->json('model', $model),
             'provider' => 'openai',
         ];
+    }
+
+    private function usesModernCompletionParameters(string $model): bool
+    {
+        return preg_match('/^(gpt-[56](?:\.|-)|o\d)/', $model) === 1;
     }
 }

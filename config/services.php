@@ -42,7 +42,7 @@ return [
     'openai' => [
         'api_key' => env('OPENAI_API_KEY'),
         'base_url' => env('OPENAI_BASE_URL', 'https://api.openai.com/v1'),
-        'model' => env('OPENAI_MODEL', 'gpt-4.1-mini'),
+        'model' => env('OPENAI_MODEL', 'gpt-5.4-mini'),
         'timeout' => env('OPENAI_TIMEOUT', 60),
         'long_task_timeout' => env('OPENAI_LONG_TASK_TIMEOUT', 180),
         'max_tokens' => env('OPENAI_MAX_TOKENS', 6000),
@@ -59,6 +59,40 @@ return [
             'gpt-5.4-mini' => ['input_per_million' => 0.75, 'cached_input_per_million' => 0.075, 'output_per_million' => 4.50],
             'gpt-5.4-nano' => ['input_per_million' => 0.20, 'cached_input_per_million' => 0.02, 'output_per_million' => 1.25],
             'gpt-5.5' => ['input_per_million' => 5.00, 'cached_input_per_million' => 0.50, 'output_per_million' => 30.00],
+            'gpt-6.2-sol' => ['input_per_million' => 2.00, 'cached_input_per_million' => 0.10, 'output_per_million' => 10.00],
+        ],
+        'models' => [
+            'gpt-5.4-mini' => [
+                'label' => 'GPT-5.4 mini',
+                'description' => 'Recommended for everyday product, collection, blog, and audit generation.',
+                'tier' => 'Balanced',
+                'recommended' => true,
+            ],
+            'gpt-5.4' => [
+                'label' => 'GPT-5.4',
+                'description' => 'Higher-accuracy model for complex audits and strategy reports.',
+                'tier' => 'Advanced',
+                'recommended' => false,
+            ],
+            'gpt-5.5' => [
+                'label' => 'GPT-5.5',
+                'description' => 'Premium model for the most complex analysis and content workflows.',
+                'tier' => 'Premium',
+                'recommended' => false,
+            ],
+            'gpt-6.2-sol' => [
+                'label' => 'GPT-6.2 Sol',
+                'description' => 'Latest price-performance model for advanced reasoning and analysis.',
+                'tier' => 'Latest',
+                'recommended' => false,
+            ],
+            'gpt-4.1-mini' => [
+                'label' => 'GPT-4.1 mini (deprecated)',
+                'description' => 'Legacy selection retained for existing installations. Move to GPT-5.4 mini before launch.',
+                'tier' => 'Legacy',
+                'recommended' => false,
+                'deprecated' => true,
+            ],
         ],
     ],
 

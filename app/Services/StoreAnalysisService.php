@@ -257,7 +257,7 @@ class StoreAnalysisService
             $existingBlogs->count() < 5 ? 'Start with 10 foundational articles before moving into long-tail topics.' : 'Refresh older Shopify articles with stronger meta descriptions and product links.',
         ]));
 
-        return [
+        $audit = [
             'niche' => $this->guessNiche($products, $collections),
             'target_audience' => 'Shopify customers researching products before buying.',
             'brand_voice_summary' => $store->brand_tone ?: 'Helpful, direct, product-aware, and conversion-focused.',
@@ -368,7 +368,7 @@ class StoreAnalysisService
                 (($performance['mobile']['score'] ?? $performance['score'] ?? 100) < 90 || ($performance['desktop']['score'] ?? 100) < 90 || $speedIssues) ? 'Fix performance issues before scaling paid acquisition.' : null,
             ])),
             'methodology' => [
-                'version' => 'store-audit-v2',
+                'version' => 'store-audit-v3',
                 'score_type' => 'rule_based_content_readiness',
                 'official_search_engine_metric' => false,
                 'shopify_last_synced_at' => $store->last_synced_at?->toIso8601String(),
@@ -380,6 +380,10 @@ class StoreAnalysisService
                 ],
             ],
         ];
+
+        $audit['advanced_audit'] = $this->advancedAudit($audit);
+
+        return $audit;
     }
 
     private function deterministicAuditKeys(): array
@@ -396,8 +400,217 @@ class StoreAnalysisService
             'technical_audit',
             'performance_report',
             'core_web_vitals',
+            'advanced_audit',
             'methodology',
         ];
+    }
+
+    private function advancedAudit(array $audit): array
+    {
+        $homepage = $audit['homepage_report'] ?? [];
+        $homepageMetrics = $homepage['metrics'] ?? [];
+        $products = $audit['product_page_report'] ?? [];
+        $collections = $audit['collection_report'] ?? [];
+        $technical = $audit['technical_audit'] ?? [];
+        $mobile = $audit['performance_report']['mobile'] ?? [];
+
+        $httpStatus = $homepage['status'] ?? null;
+        $homepageReachable = is_numeric($httpStatus) && (int) $httpStatus >= 200 && (int) $httpStatus < 400;
+        $titleLength = mb_strlen(trim((string) ($homepage['title'] ?? '')));
+        $descriptionLength = mb_strlen(trim((string) ($homepage['meta_description'] ?? '')));
+        $h1Count = (int) ($homepageMetrics['h1_count'] ?? 0);
+        $productTotal = (int) ($products['total_products'] ?? 0);
+        $collectionTotal = (int) ($collections['total_collections'] ?? 0);
+
+        $groups = [
+            [
+                'id' => 'crawl_indexability',
+                'label' => 'Crawl and indexability',
+                'description' => 'Confirms that search engines can reach and understand the storefront entry page.',
+                'checks' => [
+                    $this->auditCheck(
+                        'homepage_reachable',
+                        'Homepage is reachable',
+                        $homepageReachable ? 'passed' : 'failed',
+                        'critical',
+                        $homepageReachable ? "Homepage returned HTTP {$httpStatus}." : 'The homepage did not return a successful HTTP response.',
+                        $homepageReachable ? 'No action needed.' : 'Confirm the storefront is public and the saved Shopify domain is correct.',
+                        'Homepage crawl'
+                    ),
+                    $this->auditCheck(
+                        'https_enabled',
+                        'HTTPS is enabled',
+                        str_starts_with((string) ($homepage['url'] ?? ''), 'https://') ? 'passed' : 'failed',
+                        'critical',
+                        filled($homepage['url'] ?? null) ? 'Checked '.$homepage['url'].'.' : 'No crawlable homepage URL was available.',
+                        'Keep the storefront and all canonical URLs on HTTPS.',
+                        'Homepage crawl'
+                    ),
+                    $this->auditCheck(
+                        'canonical_present',
+                        'Canonical URL is present',
+                        filled($homepage['canonical_url'] ?? null) ? 'passed' : 'warning',
+                        'high',
+                        filled($homepage['canonical_url'] ?? null) ? 'Canonical: '.$homepage['canonical_url'] : 'No canonical link was found on the homepage.',
+                        filled($homepage['canonical_url'] ?? null) ? 'Confirm it remains the preferred public URL.' : 'Add a self-referencing canonical URL in the Shopify theme.',
+                        'Homepage HTML'
+                    ),
+                    $this->auditCheck(
+                        'viewport_present',
+                        'Mobile viewport is configured',
+                        ! empty($technical['has_viewport_meta']) ? 'passed' : 'failed',
+                        'high',
+                        ! empty($technical['has_viewport_meta']) ? 'A viewport meta tag was found.' : 'No viewport meta tag was found.',
+                        ! empty($technical['has_viewport_meta']) ? 'No action needed.' : 'Add a responsive viewport meta tag to the theme layout.',
+                        'Homepage HTML'
+                    ),
+                    $this->plannedAuditCheck('robots_txt', 'robots.txt directives', 'Verify blocked paths and accidental noindex rules.', 'Site crawler'),
+                    $this->plannedAuditCheck('xml_sitemap', 'XML sitemap coverage', 'Verify sitemap availability, status codes, and indexable URLs.', 'Site crawler'),
+                    $this->plannedAuditCheck('redirect_chains', 'Redirect chains and loops', 'Crawl internal URLs and remove unnecessary redirect hops.', 'Site crawler'),
+                    $this->plannedAuditCheck('broken_pages', 'Broken pages and resources', 'Crawl pages, links, images, scripts, and stylesheets for 4xx/5xx responses.', 'Site crawler'),
+                ],
+            ],
+            [
+                'id' => 'on_page',
+                'label' => 'On-page SEO',
+                'description' => 'Checks important page signals and the completeness of synced product and collection content.',
+                'checks' => [
+                    $this->auditCheck(
+                        'homepage_title',
+                        'Homepage title quality',
+                        $titleLength === 0 ? 'failed' : (($titleLength >= 30 && $titleLength <= 60) ? 'passed' : 'warning'),
+                        'high',
+                        $titleLength > 0 ? "Title length: {$titleLength} characters." : 'The homepage title is missing.',
+                        $titleLength === 0 ? 'Write a unique title that identifies the main category and brand.' : (($titleLength >= 30 && $titleLength <= 60) ? 'No action needed.' : 'Keep the title clear and approximately 30–60 characters.'),
+                        'Homepage HTML'
+                    ),
+                    $this->auditCheck(
+                        'homepage_meta_description',
+                        'Homepage meta description quality',
+                        $descriptionLength === 0 ? 'failed' : (($descriptionLength >= 70 && $descriptionLength <= 160) ? 'passed' : 'warning'),
+                        'medium',
+                        $descriptionLength > 0 ? "Description length: {$descriptionLength} characters." : 'The homepage meta description is missing.',
+                        $descriptionLength === 0 ? 'Write a useful description explaining the products and value proposition.' : (($descriptionLength >= 70 && $descriptionLength <= 160) ? 'No action needed.' : 'Keep it descriptive and approximately 70–160 characters.'),
+                        'Homepage HTML'
+                    ),
+                    $this->auditCheck(
+                        'homepage_h1',
+                        'Homepage has one clear H1',
+                        $h1Count === 1 ? 'passed' : ($h1Count === 0 ? 'failed' : 'warning'),
+                        'high',
+                        "H1 elements found: {$h1Count}.",
+                        $h1Count === 1 ? 'No action needed.' : 'Use one descriptive H1 that clearly explains what the store sells.',
+                        'Homepage HTML'
+                    ),
+                    $this->coverageAuditCheck('product_descriptions', 'Product description coverage', $productTotal, (int) ($products['description_coverage_percent'] ?? 0), 'Add useful, specification-aware descriptions to products missing content.'),
+                    $this->coverageAuditCheck('product_search_snippets', 'Product SEO field coverage', $productTotal, (int) ($products['seo_coverage_percent'] ?? 0), 'Add unique SEO titles and descriptions to products missing search snippets.'),
+                    $this->coverageAuditCheck('collection_descriptions', 'Collection description coverage', $collectionTotal, (int) ($collections['description_coverage_percent'] ?? 0), 'Add concise buyer-focused descriptions to priority collections.'),
+                    $this->plannedAuditCheck('duplicate_metadata', 'Duplicate titles and descriptions', 'Compare metadata across all crawlable pages and make duplicates unique.', 'Site crawler'),
+                    $this->plannedAuditCheck('internal_linking', 'Internal links and orphan pages', 'Map internal links, click depth, and pages with no incoming links.', 'Site crawler'),
+                ],
+            ],
+            [
+                'id' => 'performance_media',
+                'label' => 'Performance and media',
+                'description' => 'Uses PageSpeed data when available and clearly labels crawl-based estimates.',
+                'checks' => [
+                    $this->thresholdAuditCheck('server_response', 'Homepage response time', $homepageMetrics['response_time_ms'] ?? null, 800, 1200, 'ms', 'Reduce redirects, heavy app embeds, and slow theme/server work.'),
+                    $this->thresholdAuditCheck('html_size', 'Homepage HTML size', $homepageMetrics['html_bytes'] ?? null, 200000, 350000, 'bytes', 'Remove unused app embeds and simplify heavy theme sections.'),
+                    $this->thresholdAuditCheck('script_count', 'Homepage script count', $homepageMetrics['script_count'] ?? null, 25, 35, 'scripts', 'Remove unused apps and nonessential marketing scripts.'),
+                    $this->zeroIssueAuditCheck('image_alt_text', 'Homepage image alt text', $homepageMetrics['images_missing_alt'] ?? null, 'images missing alt text', 'Add concise descriptive alt text to meaningful images.'),
+                    $this->zeroIssueAuditCheck('image_dimensions', 'Homepage image dimensions', $homepageMetrics['images_missing_dimensions'] ?? null, 'images missing dimensions', 'Add width and height attributes to reduce layout movement.'),
+                    $this->performanceScoreAuditCheck($mobile),
+                ],
+            ],
+            [
+                'id' => 'structured_data',
+                'label' => 'Structured data and international SEO',
+                'description' => 'These require representative page crawling and schema validation before the app can report results.',
+                'checks' => [
+                    $this->plannedAuditCheck('product_schema', 'Product and Offer schema', 'Validate price, availability, currency, images, and product identifiers.', 'Schema validator'),
+                    $this->plannedAuditCheck('breadcrumb_schema', 'Breadcrumb schema', 'Validate breadcrumb markup on product, collection, and article pages.', 'Schema validator'),
+                    $this->plannedAuditCheck('organization_schema', 'Organization schema', 'Validate brand name, logo, URL, and contact information.', 'Schema validator'),
+                    $this->plannedAuditCheck('article_faq_schema', 'Article and FAQ schema', 'Validate only markup that matches visible page content.', 'Schema validator'),
+                    $this->plannedAuditCheck('hreflang', 'Hreflang implementation', 'Validate language and regional alternates for international storefronts.', 'Site crawler'),
+                ],
+            ],
+        ];
+
+        $checks = collect($groups)->flatMap(fn (array $group) => $group['checks']);
+        $summary = collect(['passed', 'warning', 'failed', 'not_tested'])
+            ->mapWithKeys(fn (string $status) => [$status => $checks->where('status', $status)->count()])
+            ->all();
+
+        return [
+            'summary' => [
+                ...$summary,
+                'measured_checks' => $checks->where('status', '!=', 'not_tested')->count(),
+                'planned_checks' => $summary['not_tested'],
+                'total_checks' => $checks->count(),
+            ],
+            'groups' => $groups,
+            'note' => 'Not tested checks are excluded from findings and do not count as failures.',
+        ];
+    }
+
+    private function auditCheck(string $id, string $label, string $status, string $severity, string $evidence, string $recommendation, string $source): array
+    {
+        return compact('id', 'label', 'status', 'severity', 'evidence', 'recommendation', 'source');
+    }
+
+    private function plannedAuditCheck(string $id, string $label, string $recommendation, string $source): array
+    {
+        return $this->auditCheck($id, $label, 'not_tested', 'information', 'This check is not yet measured by the current audit.', $recommendation, $source);
+    }
+
+    private function coverageAuditCheck(string $id, string $label, int $total, int $coverage, string $recommendation): array
+    {
+        if ($total === 0) {
+            return $this->auditCheck($id, $label, 'not_tested', 'medium', 'No synced records are available for this check.', 'Sync the Shopify catalog, then run the audit again.', 'Shopify catalog sync');
+        }
+
+        $status = $coverage >= 95 ? 'passed' : ($coverage >= 70 ? 'warning' : 'failed');
+
+        return $this->auditCheck($id, $label, $status, $coverage < 70 ? 'high' : 'medium', "Coverage: {$coverage}% across {$total} synced records.", $status === 'passed' ? 'Maintain unique, useful content as the catalog changes.' : $recommendation, 'Shopify catalog sync');
+    }
+
+    private function thresholdAuditCheck(string $id, string $label, mixed $value, int $goodMaximum, int $warningMaximum, string $unit, string $recommendation): array
+    {
+        if (! is_numeric($value)) {
+            return $this->auditCheck($id, $label, 'not_tested', 'medium', 'No crawl measurement is available.', 'Run the audit again after confirming the storefront is public.', 'Homepage crawl');
+        }
+
+        $number = (int) $value;
+        $status = $number <= $goodMaximum ? 'passed' : ($number <= $warningMaximum ? 'warning' : 'failed');
+
+        return $this->auditCheck($id, $label, $status, $status === 'failed' ? 'high' : 'medium', "Measured {$number} {$unit}.", $status === 'passed' ? 'No action needed.' : $recommendation, 'Homepage crawl');
+    }
+
+    private function zeroIssueAuditCheck(string $id, string $label, mixed $value, string $unit, string $recommendation): array
+    {
+        if (! is_numeric($value)) {
+            return $this->auditCheck($id, $label, 'not_tested', 'medium', 'No crawl measurement is available.', 'Run the audit again after confirming the storefront is public.', 'Homepage crawl');
+        }
+
+        $number = (int) $value;
+
+        return $this->auditCheck($id, $label, $number === 0 ? 'passed' : 'warning', 'medium', "Found {$number} {$unit}.", $number === 0 ? 'No action needed.' : $recommendation, 'Homepage crawl');
+    }
+
+    private function performanceScoreAuditCheck(array $mobile): array
+    {
+        $score = $mobile['score'] ?? null;
+        $source = ($mobile['source'] ?? null) === 'pagespeed_insights' ? 'Google PageSpeed Insights' : 'Crawl estimate';
+
+        if (! is_numeric($score)) {
+            return $this->auditCheck('mobile_performance', 'Mobile performance score', 'not_tested', 'high', 'No mobile performance score is available.', 'Run the audit again or configure PageSpeed Insights.', $source);
+        }
+
+        $score = (int) $score;
+        $status = $score >= 90 ? 'passed' : ($score >= 50 ? 'warning' : 'failed');
+        $qualifier = $source === 'Crawl estimate' ? 'Estimated' : 'Measured';
+
+        return $this->auditCheck('mobile_performance', 'Mobile performance score', $status, $score < 50 ? 'high' : 'medium', "{$qualifier} score: {$score}/100.", $status === 'passed' ? 'Keep monitoring performance after theme or app changes.' : 'Review the detailed speed findings and fix the largest bottlenecks first.', $source);
     }
 
     private function percentage(int $complete, int $total): int

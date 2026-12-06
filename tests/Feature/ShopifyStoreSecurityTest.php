@@ -173,9 +173,22 @@ class ShopifyStoreSecurityTest extends TestCase
         $this->assertCount(10, $response['product_page_report']['sample_products_missing_descriptions']);
         $this->assertSame(11, $response['collection_report']['missing_description_count']);
         $this->assertCount(10, $response['collection_report']['sample_collections_missing_descriptions']);
-        $this->assertSame('store-audit-v2', $response['methodology']['version']);
+        $this->assertSame('store-audit-v3', $response['methodology']['version']);
         $this->assertSame('current', $response['methodology']['data_status']);
         $this->assertFalse($response['aeo_report']['official_platform_metric']);
+        $this->assertSame(4, count($response['advanced_audit']['groups']));
+        $this->assertGreaterThan(0, $response['advanced_audit']['summary']['measured_checks']);
+        $this->assertGreaterThan(0, $response['advanced_audit']['summary']['planned_checks']);
+        $this->assertSame(
+            $response['advanced_audit']['summary']['total_checks'],
+            $response['advanced_audit']['summary']['measured_checks'] + $response['advanced_audit']['summary']['planned_checks'],
+        );
+
+        $advancedChecks = collect($response['advanced_audit']['groups'])->flatMap(fn (array $group) => $group['checks'])->keyBy('id');
+        $this->assertSame('failed', $advancedChecks['product_descriptions']['status']);
+        $this->assertSame('failed', $advancedChecks['product_search_snippets']['status']);
+        $this->assertSame('not_tested', $advancedChecks['robots_txt']['status']);
+        $this->assertSame('Shopify catalog sync', $advancedChecks['product_descriptions']['source']);
     }
 
     public function test_store_audit_rejects_a_legacy_non_shopify_domain_without_a_request(): void

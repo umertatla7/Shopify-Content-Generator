@@ -1,7 +1,7 @@
 <script setup>
 import { Head, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
-import { CheckCircle2, KeyRound, Save, ShieldAlert } from 'lucide-vue-next';
+import { BrainCircuit, CheckCircle2, KeyRound, Save, ShieldAlert, Sparkles } from 'lucide-vue-next';
 
 const props = defineProps({
     groups: Array,
@@ -26,6 +26,14 @@ const sourceClass = (source) => ({
     env: 'bg-sky-100 text-sky-800',
     missing: 'bg-rose-100 text-rose-800',
 }[source] ?? 'bg-zinc-100 text-zinc-700');
+
+const accentClass = (accent) => ({
+    violet: 'border-violet-200 bg-violet-50 text-violet-900',
+    blue: 'border-blue-200 bg-blue-50 text-blue-900',
+    amber: 'border-amber-200 bg-amber-50 text-amber-950',
+}[accent] ?? 'border-zinc-200 bg-zinc-50 text-zinc-900');
+
+const selectedOption = (field) => field.options?.find((option) => option.value === form.settings[field.key]);
 </script>
 
 <template>
@@ -34,34 +42,45 @@ const sourceClass = (source) => ({
         <template #title>Provider Settings</template>
 
         <div class="space-y-5">
-            <section class="panel">
-                <div class="panel-body flex flex-col gap-4 lg:flex-row lg:items-center lg:justify-between">
+            <section class="overflow-hidden rounded-2xl border border-slate-800 bg-gradient-to-br from-slate-950 via-indigo-950 to-violet-950 text-white shadow-xl shadow-indigo-950/10">
+                <div class="flex flex-col gap-6 p-6 lg:flex-row lg:items-center lg:justify-between">
                     <div>
-                        <div class="mb-2 inline-flex items-center gap-2 rounded-full bg-teal-50 px-3 py-1 text-xs font-semibold text-teal-800">
-                            <KeyRound class="size-4" />
-                            Secure provider keys
+                        <div class="mb-3 inline-flex items-center gap-2 rounded-full border border-violet-300/30 bg-violet-300/10 px-3 py-1 text-xs font-semibold text-violet-100">
+                            <Sparkles class="size-4" />
+                            AI and search intelligence
                         </div>
-                        <h2 class="text-lg font-bold text-zinc-950">Manage API keys used by the portal</h2>
-                        <p class="mt-1 max-w-3xl text-sm leading-6 text-zinc-600">
-                            Values saved here are encrypted in the database. Existing server `.env` values stay as fallback until an admin value is saved.
+                        <h2 class="text-xl font-bold tracking-tight">Provider settings</h2>
+                        <p class="mt-2 max-w-3xl text-sm leading-6 text-slate-300">
+                            Select the default AI model and securely manage the services used by content, audit, competitor, and search workflows.
                         </p>
                     </div>
-                    <button class="btn btn-primary" type="button" :disabled="form.processing" @click="save">
+                    <button class="inline-flex min-h-11 items-center justify-center gap-2 rounded-lg bg-white px-5 text-sm font-bold text-slate-950 shadow-sm transition hover:bg-violet-50 focus-visible:ring-white disabled:cursor-not-allowed disabled:opacity-50" type="button" :disabled="form.processing" @click="save">
                         <Save class="size-4" />
                         Save settings
                     </button>
                 </div>
-            </section>
-
-            <section v-for="group in props.groups" :key="group.label" class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h2 class="text-sm font-bold text-zinc-950">{{ group.label }}</h2>
-                        <p class="text-xs text-zinc-500">{{ group.description }}</p>
+                <div class="grid border-t border-white/10 bg-black/10 sm:grid-cols-3">
+                    <div class="flex items-center gap-3 px-6 py-4 text-sm text-slate-200">
+                        <KeyRound class="size-4 text-cyan-300" /> Encrypted secrets
+                    </div>
+                    <div class="flex items-center gap-3 border-white/10 px-6 py-4 text-sm text-slate-200 sm:border-l">
+                        <BrainCircuit class="size-4 text-violet-300" /> Model-level control
+                    </div>
+                    <div class="flex items-center gap-3 border-white/10 px-6 py-4 text-sm text-slate-200 sm:border-l">
+                        <CheckCircle2 class="size-4 text-emerald-300" /> Environment fallback
                     </div>
                 </div>
-                <div class="grid gap-4 p-4 lg:grid-cols-2">
-                    <div v-for="field in group.fields" :key="field.key" class="rounded-md border border-zinc-200 p-4">
+            </section>
+
+            <section v-for="group in props.groups" :key="group.label" class="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
+                <div class="flex flex-col gap-3 border-b border-slate-200 px-5 py-4 sm:flex-row sm:items-center sm:justify-between" :class="accentClass(group.accent)">
+                    <div>
+                        <h2 class="text-sm font-bold">{{ group.label }}</h2>
+                        <p class="mt-0.5 text-xs opacity-75">{{ group.description }}</p>
+                    </div>
+                </div>
+                <div class="grid gap-4 p-5 lg:grid-cols-2">
+                    <div v-for="field in group.fields" :key="field.key" class="rounded-xl border border-slate-200 bg-white p-4 shadow-sm transition hover:border-slate-300 hover:shadow-md">
                         <div class="mb-3 flex items-start justify-between gap-3">
                             <div>
                                 <label :for="field.key">{{ field.label }}</label>
@@ -71,12 +90,36 @@ const sourceClass = (source) => ({
                                 {{ sourceLabel(field.source) }}
                             </span>
                         </div>
+                        <select
+                            v-if="field.type === 'select'"
+                            :id="field.key"
+                            v-model="form.settings[field.key]"
+                        >
+                            <option v-for="option in field.options" :key="option.value" :value="option.value">
+                                {{ option.label }}{{ option.recommended ? ' — Recommended' : '' }}
+                            </option>
+                        </select>
                         <input
+                            v-else
                             :id="field.key"
                             v-model="form.settings[field.key]"
                             :type="field.secret ? 'password' : 'text'"
                             :placeholder="field.configured && field.secret ? 'Configured' : field.placeholder"
                         />
+                        <div v-if="selectedOption(field)" class="mt-3 rounded-lg border border-slate-200 bg-slate-50 p-3">
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span v-if="selectedOption(field).tier" class="rounded-full bg-indigo-100 px-2 py-0.5 text-[11px] font-bold text-indigo-800">
+                                    {{ selectedOption(field).tier }}
+                                </span>
+                                <span v-if="selectedOption(field).recommended" class="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                                    Recommended
+                                </span>
+                                <span v-if="selectedOption(field).deprecated" class="rounded-full bg-rose-100 px-2 py-0.5 text-[11px] font-bold text-rose-800">
+                                    Replace before launch
+                                </span>
+                            </div>
+                            <p class="mt-2 text-xs leading-5 text-slate-600">{{ selectedOption(field).description }}</p>
+                        </div>
                         <div class="mt-3 flex items-center gap-2 text-xs font-semibold" :class="field.configured ? 'text-emerald-700' : 'text-rose-700'">
                             <CheckCircle2 v-if="field.configured" class="size-4" />
                             <ShieldAlert v-else class="size-4" />

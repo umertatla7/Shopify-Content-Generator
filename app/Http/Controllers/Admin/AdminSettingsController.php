@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Services\SystemSettingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -45,6 +46,8 @@ class AdminSettingsController extends Controller
         $validated = $request->validate([
             'settings' => ['required', 'array'],
             'settings.*' => ['nullable', 'string', 'max:5000'],
+            'settings.ai_provider' => ['nullable', Rule::in(['openai', 'stub'])],
+            'settings.openai_model' => ['nullable', Rule::in(array_keys(config('services.openai.models', [])))],
         ]);
 
         foreach ($validated['settings'] as $key => $value) {
@@ -75,10 +78,36 @@ class AdminSettingsController extends Controller
             [
                 'label' => 'AI providers',
                 'description' => 'Keys and defaults used for AI content generation.',
+                'accent' => 'violet',
                 'fields' => [
-                    ['key' => 'ai_provider', 'label' => 'AI provider', 'secret' => false, 'placeholder' => 'openai or stub'],
+                    [
+                        'key' => 'ai_provider',
+                        'label' => 'AI provider',
+                        'secret' => false,
+                        'type' => 'select',
+                        'placeholder' => 'Choose the provider used for generation.',
+                        'options' => [
+                            ['value' => 'openai', 'label' => 'OpenAI', 'description' => 'Use the configured OpenAI API key and model.'],
+                            ['value' => 'stub', 'label' => 'Local test provider', 'description' => 'Return test content without calling a paid AI API.'],
+                        ],
+                    ],
                     ['key' => 'openai_api_key', 'label' => 'OpenAI API key', 'secret' => true, 'placeholder' => 'sk-...'],
-                    ['key' => 'openai_model', 'label' => 'OpenAI model', 'secret' => false, 'placeholder' => 'gpt-4.1-mini'],
+                    [
+                        'key' => 'openai_model',
+                        'label' => 'Default OpenAI model',
+                        'secret' => false,
+                        'type' => 'select',
+                        'placeholder' => 'Choose the default model for all AI workflows.',
+                        'options' => collect(config('services.openai.models', []))
+                            ->map(fn (array $model, string $id): array => [
+                                'value' => $id,
+                                'label' => $model['label'],
+                                'description' => $model['description'],
+                                'tier' => $model['tier'],
+                                'recommended' => $model['recommended'],
+                                'deprecated' => $model['deprecated'] ?? false,
+                            ])->values()->all(),
+                    ],
                     ['key' => 'openai_base_url', 'label' => 'OpenAI base URL', 'secret' => false, 'placeholder' => 'https://api.openai.com/v1'],
                     ['key' => 'gemini_api_key', 'label' => 'Gemini API key', 'secret' => true, 'placeholder' => 'Future provider key'],
                 ],
@@ -86,6 +115,7 @@ class AdminSettingsController extends Controller
             [
                 'label' => 'SEO data providers',
                 'description' => 'Keys used for technical audits and keyword/rank data.',
+                'accent' => 'blue',
                 'fields' => [
                     ['key' => 'pagespeed_insights_api_key', 'label' => 'PageSpeed Insights API key', 'secret' => true, 'placeholder' => 'Google API key'],
                     ['key' => 'dataforseo_login', 'label' => 'DataForSEO login', 'secret' => true, 'placeholder' => 'DataForSEO account email'],
@@ -95,6 +125,7 @@ class AdminSettingsController extends Controller
             [
                 'label' => 'Google Search Console',
                 'description' => 'OAuth client used when customers connect Search Console.',
+                'accent' => 'amber',
                 'fields' => [
                     ['key' => 'google_search_console_client_id', 'label' => 'Client ID', 'secret' => true, 'placeholder' => 'Google OAuth client ID'],
                     ['key' => 'google_search_console_client_secret', 'label' => 'Client Secret', 'secret' => true, 'placeholder' => 'Google OAuth client secret'],

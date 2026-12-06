@@ -98,6 +98,7 @@ const listItems = (value) => {
 };
 const reportSection = (store, key) => analysisResponse(store)[key] ?? {};
 const reportScore = (store, key) => reportSection(store, key).score ?? '-';
+const advancedAudit = (store) => analysisResponse(store).advanced_audit ?? {};
 const performanceReport = (store) => analysisResponse(store).performance_report ?? {};
 const devicePerformance = (store, device = 'mobile') => {
     const report = performanceReport(store);
@@ -137,6 +138,24 @@ const statusBadgeClass = (status) => {
     if (['needs_improvement', 'needs_attention', 'average'].includes(normalized)) return 'bg-amber-100 text-amber-800';
     return 'bg-zinc-100 text-zinc-700';
 };
+const auditStatusLabel = (status) => ({
+    passed: 'Passed',
+    warning: 'Needs attention',
+    failed: 'Fix first',
+    not_tested: 'Not tested',
+}[String(status || '').toLowerCase()] ?? 'Not tested');
+const auditStatusBadgeClass = (status) => ({
+    passed: 'border-emerald-200 bg-emerald-50 text-emerald-800',
+    warning: 'border-amber-200 bg-amber-50 text-amber-900',
+    failed: 'border-rose-200 bg-rose-50 text-rose-800',
+    not_tested: 'border-slate-200 bg-slate-100 text-slate-700',
+}[String(status || '').toLowerCase()] ?? 'border-slate-200 bg-slate-100 text-slate-700');
+const auditGroupAccentClass = (index) => [
+    'border-t-indigo-500',
+    'border-t-violet-500',
+    'border-t-cyan-500',
+    'border-t-fuchsia-500',
+][index % 4];
 const formatMs = (value) => {
     const number = Number(value);
     if (!Number.isFinite(number)) return 'Not measured';
@@ -507,9 +526,69 @@ const formatBytes = (bytes) => {
                                             </p>
                                             <p class="mt-1 font-semibold">
                                                 Source data: {{ analysisResponse(store).methodology?.data_status === 'current' ? 'current' : (analysisResponse(store).methodology?.data_status === 'stale' ? 'older than 24 hours — sync again' : 'not synced') }}
-                                                · Method {{ analysisResponse(store).methodology?.version || 'store-audit-v2' }}
+                                                · Method {{ analysisResponse(store).methodology?.version || 'store-audit-v3' }}
                                             </p>
                                         </div>
+
+                                        <section v-if="advancedAudit(store).groups?.length" class="overflow-hidden rounded-xl border border-indigo-200 bg-gradient-to-br from-slate-950 via-indigo-950 to-violet-950 text-white shadow-sm">
+                                            <div class="grid gap-5 p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-center">
+                                                <div>
+                                                    <div class="text-xs font-bold uppercase tracking-[0.16em] text-cyan-300">Advanced audit coverage</div>
+                                                    <h4 class="mt-2 text-xl font-bold">Measured facts, clearly separated from planned checks</h4>
+                                                    <p class="mt-2 max-w-3xl text-sm leading-6 text-indigo-100">
+                                                        Every result includes its evidence, source, and a practical next action. Checks marked “Not tested” are not treated as problems.
+                                                    </p>
+                                                </div>
+                                                <div class="grid grid-cols-2 gap-2 text-center sm:grid-cols-4 lg:min-w-[28rem]">
+                                                    <div class="rounded-lg border border-emerald-300/30 bg-emerald-400/10 p-3">
+                                                        <div class="text-xl font-bold text-emerald-300">{{ advancedAudit(store).summary?.passed ?? 0 }}</div>
+                                                        <div class="text-xs text-emerald-100">Passed</div>
+                                                    </div>
+                                                    <div class="rounded-lg border border-amber-300/30 bg-amber-400/10 p-3">
+                                                        <div class="text-xl font-bold text-amber-300">{{ advancedAudit(store).summary?.warning ?? 0 }}</div>
+                                                        <div class="text-xs text-amber-100">Attention</div>
+                                                    </div>
+                                                    <div class="rounded-lg border border-rose-300/30 bg-rose-400/10 p-3">
+                                                        <div class="text-xl font-bold text-rose-300">{{ advancedAudit(store).summary?.failed ?? 0 }}</div>
+                                                        <div class="text-xs text-rose-100">Fix first</div>
+                                                    </div>
+                                                    <div class="rounded-lg border border-slate-300/30 bg-white/10 p-3">
+                                                        <div class="text-xl font-bold text-white">{{ advancedAudit(store).summary?.not_tested ?? 0 }}</div>
+                                                        <div class="text-xs text-slate-200">Not tested</div>
+                                                    </div>
+                                                </div>
+                                            </div>
+
+                                            <div class="grid gap-4 bg-slate-50 p-4 text-slate-950 xl:grid-cols-2">
+                                                <article
+                                                    v-for="(group, groupIndex) in advancedAudit(store).groups"
+                                                    :key="group.id"
+                                                    class="overflow-hidden rounded-lg border border-slate-200 border-t-4 bg-white shadow-sm"
+                                                    :class="auditGroupAccentClass(groupIndex)"
+                                                >
+                                                    <div class="border-b border-slate-200 p-4">
+                                                        <h5 class="font-bold text-slate-950">{{ group.label }}</h5>
+                                                        <p class="mt-1 text-xs leading-5 text-slate-600">{{ group.description }}</p>
+                                                    </div>
+                                                    <div class="divide-y divide-slate-100">
+                                                        <details v-for="check in group.checks" :key="check.id" class="group px-4 py-3">
+                                                            <summary class="flex cursor-pointer list-none items-center justify-between gap-3 rounded focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-indigo-600 focus-visible:ring-offset-2">
+                                                                <span class="min-w-0 text-sm font-semibold text-slate-900">{{ check.label }}</span>
+                                                                <span class="shrink-0 rounded-full border px-2.5 py-1 text-[11px] font-bold" :class="auditStatusBadgeClass(check.status)">
+                                                                    {{ auditStatusLabel(check.status) }}
+                                                                </span>
+                                                            </summary>
+                                                            <div class="mt-3 rounded-md bg-slate-50 p-3 text-xs leading-5 text-slate-700">
+                                                                <p><span class="font-bold text-slate-900">Evidence:</span> {{ check.evidence }}</p>
+                                                                <p class="mt-1"><span class="font-bold text-slate-900">Next step:</span> {{ check.recommendation }}</p>
+                                                                <p class="mt-1 text-slate-500">Source: {{ check.source }}</p>
+                                                            </div>
+                                                        </details>
+                                                    </div>
+                                                </article>
+                                            </div>
+                                            <p class="bg-slate-100 px-5 py-3 text-xs font-medium text-slate-600">{{ advancedAudit(store).note }}</p>
+                                        </section>
 
                                         <section class="rounded-lg border border-zinc-200 bg-white p-4 shadow-sm">
                                             <div class="mb-4 flex flex-wrap items-start justify-between gap-3">
