@@ -220,6 +220,40 @@ class ShopifyStoreSecurityTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_store_audit_reports_an_empty_storefront_response_without_throwing(): void
+    {
+        config()->set('services.ai.provider', 'stub');
+        config()->set('services.pagespeed.enabled', false);
+
+        Http::fake([
+            'https://empty-store.myshopify.com' => Http::response('', 200),
+        ]);
+
+        $user = User::factory()->create();
+        $account = Account::query()->create([
+            'owner_id' => $user->id,
+            'name' => 'Empty Store Account',
+            'slug' => 'empty-store-account',
+            'plan_key' => 'free',
+        ]);
+        $store = ShopifyStore::query()->create([
+            'account_id' => $account->id,
+            'connected_by' => $user->id,
+            'name' => 'Empty Store',
+            'shop_domain' => 'empty-store.myshopify.com',
+            'shop_url' => 'https://empty-store.myshopify.com',
+            'status' => 'connected',
+        ]);
+
+        $response = app(StoreAnalysisService::class)->analyze($store, $user)->response;
+
+        $this->assertSame(200, $response['homepage_report']['status']);
+        $this->assertSame('The storefront returned an empty HTML response.', $response['technical_audit']['error']);
+
+        $checks = collect($response['advanced_audit']['groups'])->flatMap(fn (array $group) => $group['checks'])->keyBy('id');
+        $this->assertSame('failed', $checks['homepage_reachable']['status']);
+    }
+
     private function storeManager(): User
     {
         $user = User::factory()->create();

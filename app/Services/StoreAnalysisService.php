@@ -198,6 +198,7 @@ class StoreAnalysisService
 
         $homepageStatus = $homepage['status'] ?? null;
         $homepageIssues = array_values(array_filter([
+            $homepage['error'] ?? null,
             $homepageStatus === 'failed' ? 'Homepage could not be crawled from the saved store URL.' : null,
             is_numeric($homepageStatus) && (int) $homepageStatus >= 400 ? "Homepage returned HTTP {$homepageStatus}." : null,
             blank($homepage['title'] ?? null) ? 'Homepage title tag is missing.' : null,
@@ -275,6 +276,7 @@ class StoreAnalysisService
                 'score' => max(0, 100 - (count($homepageIssues) * 10)),
                 'url' => $homepage['url'] ?? null,
                 'status' => $homepageStatus,
+                'crawl_error' => $homepage['error'] ?? null,
                 'title' => $homepage['title'] ?? null,
                 'meta_description' => $homepage['meta_description'] ?? null,
                 'canonical_url' => $homepage['canonical_url'] ?? null,
@@ -415,7 +417,10 @@ class StoreAnalysisService
         $mobile = $audit['performance_report']['mobile'] ?? [];
 
         $httpStatus = $homepage['status'] ?? null;
-        $homepageReachable = is_numeric($httpStatus) && (int) $httpStatus >= 200 && (int) $httpStatus < 400;
+        $homepageReachable = is_numeric($httpStatus)
+            && (int) $httpStatus >= 200
+            && (int) $httpStatus < 400
+            && blank($technical['error'] ?? null);
         $titleLength = mb_strlen(trim((string) ($homepage['title'] ?? '')));
         $descriptionLength = mb_strlen(trim((string) ($homepage['meta_description'] ?? '')));
         $h1Count = (int) ($homepageMetrics['h1_count'] ?? 0);
@@ -976,6 +981,16 @@ class StoreAnalysisService
                 'status' => 'failed',
                 'error' => $exception->getMessage(),
                 'response_time_ms' => (int) round((microtime(true) - $started) * 1000),
+            ];
+        }
+
+        if (blank(trim($html))) {
+            return [
+                'url' => $storefrontUrl,
+                'status' => $response->status(),
+                'error' => 'The storefront returned an empty HTML response.',
+                'response_time_ms' => (int) round((microtime(true) - $started) * 1000),
+                'html_bytes' => 0,
             ];
         }
 
