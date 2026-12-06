@@ -8,6 +8,7 @@ const props = defineProps({
     plans: Array,
     currentPlanKey: String,
     currentSubscription: Object,
+    adminPlanOverride: Boolean,
     primaryStore: Object,
     reviewAssets: Object,
 });
@@ -32,6 +33,7 @@ const planBenefits = (plan) => [
 ];
 
 const statusText = computed(() => {
+    if (props.adminPlanOverride) return 'Assigned by GrowShopHigh admin';
     if (subscriptionStatus.value === 'pending') return 'Waiting for approval in Shopify';
     if (subscriptionStatus.value === 'trialing') return 'Free trial active';
     if (subscriptionStatus.value === 'active') return 'Active';

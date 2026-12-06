@@ -235,6 +235,7 @@ GRAPHQL);
 
             $account->forceFill([
                 'plan_key' => $plan->key,
+                'settings' => $this->withoutAdminPlanOverride($account),
                 'monthly_credit_allowance' => (int) ($plan->monthly_credit_allowance ?? $account->monthly_credit_allowance),
                 'credit_balance' => max((int) $account->credit_balance, (int) ($plan->monthly_credit_allowance ?? 0)),
                 'credits_reset_at' => now(),
@@ -255,6 +256,7 @@ GRAPHQL);
 
         DB::transaction(function () use ($account, $plan): void {
             $this->markLocalSubscriptionsInactive($account);
+            $account->forceFill(['settings' => $this->withoutAdminPlanOverride($account)])->save();
             $this->markAccountAsFree($account, $plan);
         });
     }
@@ -511,6 +513,11 @@ GRAPHQL);
 
     private function markAccountAsFree(Account $account, ?Plan $freePlan = null): void
     {
+        if (filled(data_get($account->settings, 'admin_plan_override.plan_key'))
+            && data_get($account->settings, 'admin_plan_override.plan_key') === $account->plan_key) {
+            return;
+        }
+
         $freePlan ??= Plan::query()->where('key', 'free')->first();
 
         if (! $freePlan) {
@@ -524,6 +531,14 @@ GRAPHQL);
             'credits_reset_at' => now(),
             'credits_expire_at' => $freePlan->credit_expires_after_days ? now()->addDays((int) $freePlan->credit_expires_after_days) : null,
         ])->save();
+    }
+
+    private function withoutAdminPlanOverride(Account $account): ?array
+    {
+        $settings = $account->settings ?? [];
+        unset($settings['admin_plan_override']);
+
+        return $settings ?: null;
     }
 
     private function throwUserErrors(array $errors): void

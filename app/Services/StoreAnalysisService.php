@@ -142,7 +142,7 @@ class StoreAnalysisService
                 'products' => $store->products()->limit(40)->get(['title', 'description', 'product_type', 'vendor'])->toArray(),
                 'collections' => $store->collections()->limit(20)->get(['title', 'description'])->toArray(),
                 'pages' => $store->pages()->limit(20)->get(['title', 'summary', 'url'])->toArray(),
-                'existing_blogs' => $store->existingBlogs()->limit(20)->get(['title', 'summary', 'url'])->toArray(),
+                'existing_blogs' => $store->existingBlogs()->limit(20)->get(['title', 'excerpt', 'url'])->toArray(),
                 'base_audit' => $baseAudit,
             ]);
     }

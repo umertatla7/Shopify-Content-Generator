@@ -8,6 +8,7 @@ use App\Models\Plan;
 use App\Models\ShopifyStore;
 use App\Models\Subscription;
 use App\Services\Shopify\ShopifyBillingService;
+use App\Support\PlanFeatureGate;
 use App\Support\ShopifyContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -37,6 +38,7 @@ class BillingController extends Controller
             'currentSubscription' => $account
                 ? $this->currentSubscriptionForAccount($account)
                 : null,
+            'adminPlanOverride' => PlanFeatureGate::hasAdminPlanOverride($account),
             'primaryStore' => $primaryStore,
             'reviewAssets' => [
                 'privacy_policy_url' => route('public.privacy'),

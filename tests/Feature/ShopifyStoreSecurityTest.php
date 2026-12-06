@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\AccountUser;
+use App\Models\ExistingShopifyBlog;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\ShopifyCollection;
@@ -165,6 +166,15 @@ class ShopifyStoreSecurityTest extends TestCase
                 'description' => null,
             ]);
         }
+
+        ExistingShopifyBlog::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'shopify_article_id' => 'gid://shopify/Article/1',
+            'title' => 'Existing buying guide',
+            'excerpt' => 'A synced Shopify article excerpt.',
+            'url' => 'https://accuracy-store.myshopify.com/blogs/news/buying-guide',
+        ]);
 
         $response = app(StoreAnalysisService::class)->analyze($store, $user)->response;
 

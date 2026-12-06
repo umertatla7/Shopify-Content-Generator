@@ -2,14 +2,16 @@
 
 namespace Tests\Feature;
 
-use App\Models\AIGeneration;
 use App\Models\Account;
 use App\Models\ActivityLog;
+use App\Models\AIGeneration;
 use App\Models\Blog;
+use App\Models\Plan;
 use App\Models\ShopifyStore;
 use App\Models\StoreAnalysis;
 use App\Models\UsageLog;
 use App\Models\User;
+use App\Support\PlanFeatureGate;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -17,6 +19,44 @@ use Tests\TestCase;
 class AdminAccountControllerTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_admin_assigned_paid_plan_grants_an_auditable_test_entitlement(): void
+    {
+        $admin = User::factory()->create(['global_role' => 'super_admin']);
+        $owner = User::factory()->create();
+        $plan = Plan::query()->where('key', 'growth')->firstOrFail();
+        $plan->update([
+            'features' => ['all_features'],
+            'is_active' => true,
+        ]);
+        $account = Account::query()->create([
+            'owner_id' => $owner->id,
+            'name' => 'Admin Test Store',
+            'slug' => 'admin-test-store',
+            'plan_key' => 'free',
+            'status' => 'active',
+            'credit_balance' => 500,
+        ]);
+
+        $this->actingAs($admin)
+            ->patch("/admin/accounts/{$account->id}/package", [
+                'plan_key' => $plan->key,
+                'monthly_credit_allowance' => 1600,
+                'credit_balance' => 1600,
+                'credits_expire_at' => now()->addDays(30)->toDateTimeString(),
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $account->refresh();
+
+        $this->assertSame('growth', $account->plan_key);
+        $this->assertSame('growth', data_get($account->settings, 'admin_plan_override.plan_key'));
+        $this->assertSame($admin->id, data_get($account->settings, 'admin_plan_override.assigned_by'));
+        $this->assertTrue(PlanFeatureGate::moduleAccess($account)['products']);
+        $this->assertTrue(PlanFeatureGate::moduleAccess($account)['store_audit']);
+        $this->assertTrue(PlanFeatureGate::moduleAccess($account)['ai_visibility']);
+    }
 
     public function test_customer_directory_shows_store_and_owner_context(): void
     {

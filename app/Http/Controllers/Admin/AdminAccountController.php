@@ -291,7 +291,22 @@ class AdminAccountController extends Controller
         ]);
 
         $previous = $account->only(['plan_key', 'monthly_credit_allowance', 'credit_balance', 'credits_expire_at']);
-        $account->update($validated);
+        $settings = $account->settings ?? [];
+
+        if ($validated['plan_key'] === 'free') {
+            unset($settings['admin_plan_override']);
+        } else {
+            $settings['admin_plan_override'] = [
+                'plan_key' => $validated['plan_key'],
+                'assigned_by' => $request->user()->id,
+                'assigned_at' => now()->toIso8601String(),
+            ];
+        }
+
+        $account->update([
+            ...$validated,
+            'settings' => $settings ?: null,
+        ]);
 
         UsageLog::query()->create([
             'account_id' => $account->id,

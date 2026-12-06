@@ -153,10 +153,24 @@ class PlanFeatureGate
 
         $plan = Plan::query()->where('key', $account->plan_key)->first();
 
-        if (! $plan || ! app(ShopifyBillingService::class)->hasVerifiedEntitlement($account, $plan)) {
+        if (! $plan || (! self::hasAdminPlanOverride($account, $plan) && ! app(ShopifyBillingService::class)->hasVerifiedEntitlement($account, $plan))) {
             return [];
         }
 
         return array_values(array_filter($plan?->features ?? []));
+    }
+
+    public static function hasAdminPlanOverride(?Account $account, ?Plan $plan = null): bool
+    {
+        if (! $account || $account->status !== 'active') {
+            return false;
+        }
+
+        $plan ??= Plan::query()->where('key', $account->plan_key)->first();
+        $override = data_get($account->settings, 'admin_plan_override');
+
+        return $plan
+            && filled($override['plan_key'] ?? null)
+            && hash_equals((string) $plan->key, (string) $override['plan_key']);
     }
 }
