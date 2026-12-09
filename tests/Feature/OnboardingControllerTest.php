@@ -86,6 +86,10 @@ class OnboardingControllerTest extends TestCase
     public function test_empty_store_with_completed_sync_can_leave_onboarding(): void
     {
         [$user, $account, $store] = $this->makeCustomerAccount();
+        $account->update(['settings' => ['onboarding_v2' => [
+            'step' => 'complete',
+            'completed_at' => now()->toIso8601String(),
+        ]]]);
 
         ShopifySyncLog::query()->create([
             'account_id' => $account->id,
@@ -114,6 +118,10 @@ class OnboardingControllerTest extends TestCase
     public function test_pages_using_latest_sync_log_render_without_ambiguous_columns(): void
     {
         [$user, $account, $store] = $this->makeCustomerAccount();
+        $account->update(['settings' => ['onboarding_v2' => [
+            'step' => 'complete',
+            'completed_at' => now()->toIso8601String(),
+        ]]]);
         Plan::query()->where('key', 'free')->update(['features' => ['all_features']]);
         Product::query()->create([
             'account_id' => $account->id,
@@ -149,6 +157,25 @@ class OnboardingControllerTest extends TestCase
         $latest = $store->fresh()->load('latestSyncLog')->latestSyncLog;
         $this->assertNotNull($latest);
         $this->assertSame('completed', $latest->status);
+    }
+
+    public function test_synced_account_with_reset_onboarding_returns_to_wizard_from_dashboard(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount();
+        ShopifySyncLog::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'sync_type' => 'full',
+            'status' => 'completed',
+            'started_at' => now()->subMinute(),
+            'completed_at' => now(),
+        ]);
+
+        $this->withHeader('User-Agent', 'Shopify Test Browser')
+            ->withSession($this->verifiedShopifySession($account->id))
+            ->actingAs($user)
+            ->get('/dashboard?shop=acme.myshopify.com&host=test-host&embedded=1')
+            ->assertRedirect('/onboarding?shop=acme.myshopify.com&host=test-host&embedded=1');
     }
 
     public function test_onboarding_goal_and_step_are_saved_between_visits(): void

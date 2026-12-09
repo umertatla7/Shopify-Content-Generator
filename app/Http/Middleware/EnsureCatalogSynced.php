@@ -29,6 +29,11 @@ class EnsureCatalogSynced
             return $next($request);
         }
 
+        if (blank(data_get($account->settings, 'onboarding_v2.completed_at'))) {
+            return redirect()->to(app(ShopifyContext::class)->decorate(route('onboarding'), $request))
+                ->with('status', 'Finish setup to open your workspace.');
+        }
+
         if ($this->isDisabledFeaturePreviewRoute($request, $account)) {
             return $next($request);
         }
