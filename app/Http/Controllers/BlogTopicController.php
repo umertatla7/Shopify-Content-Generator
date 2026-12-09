@@ -45,6 +45,7 @@ class BlogTopicController extends Controller
                 ->get(['id', 'name', 'country', 'default_language', 'primary_locale', 'timezone']),
             'credits' => $credits->summary($request->user()->currentAccount),
             'topicCreditCost' => CreditService::TOPIC_CREDITS,
+            'keywordSuggestions' => $this->keywordSuggestions($accountId),
             'collections' => ShopifyCollection::query()
                 ->forAccount($accountId)
                 ->orderBy('title')
@@ -88,6 +89,7 @@ class BlogTopicController extends Controller
         abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)['topics'], 403);
 
         $validated = $request->validate([
+            'seed_keyword' => ['nullable', 'string', 'max:160'],
             'count' => ['required', 'integer', 'min:1', 'max:25'],
             'target_country' => ['nullable', 'string', 'max:64'],
             'target_state' => ['nullable', 'string', 'max:64'],
@@ -185,6 +187,40 @@ class BlogTopicController extends Controller
         $collectionCount = max(1, $selectedCollections->count() ?: $store->collections()->count());
 
         return max(3, min(25, (int) ceil(sqrt(max(1, $productCount)) * 2) + max(0, $collectionCount - 1)));
+    }
+
+    private function keywordSuggestions(int $accountId): array
+    {
+        $store = ShopifyStore::query()
+            ->forAccount($accountId)
+            ->with(['knowledgeBase', 'collections' => fn ($query) => $query->orderByDesc('product_count')->limit(8)])
+            ->first();
+
+        if (! $store) {
+            return [];
+        }
+
+        $productTypes = $store->products()
+            ->whereNotNull('product_type')
+            ->where('product_type', '!=', '')
+            ->distinct()
+            ->limit(8)
+            ->pluck('product_type');
+
+        $knowledge = collect([
+            $store->knowledgeBase?->product_insights,
+            $store->knowledgeBase?->seo_opportunities,
+        ])->flatten()->filter(fn ($value) => is_string($value));
+
+        return $productTypes
+            ->merge($store->collections->pluck('title'))
+            ->merge($knowledge)
+            ->map(fn ($value) => trim(strip_tags((string) $value)))
+            ->filter(fn ($value) => mb_strlen($value) >= 3 && mb_strlen($value) <= 72)
+            ->unique(fn ($value) => mb_strtolower($value))
+            ->take(8)
+            ->values()
+            ->all();
     }
 
     public function update(Request $request, BlogTopic $topic): RedirectResponse

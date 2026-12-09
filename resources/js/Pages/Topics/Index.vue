@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import InfoHint from '@/Components/InfoHint.vue';
-import { Check, FilePlus2, Filter, LoaderCircle, Sparkles, X } from 'lucide-vue-next';
+import { Check, ChevronDown, Coins, FilePlus2, Filter, LoaderCircle, Search, Sparkles, Target, X } from 'lucide-vue-next';
 
 const props = defineProps({
     stores: Array,
@@ -14,6 +14,7 @@ const props = defineProps({
     topics: Object,
     approvedTopics: Object,
     rejectedTopics: Object,
+    keywordSuggestions: Array,
 });
 
 const regionOptions = {
@@ -96,9 +97,11 @@ const countryCodeMap = {
 const selectedStoreId = computed(() => props.stores[0]?.id ?? '');
 const selectedTopics = ref([]);
 const topicFilter = ref('waiting');
-const showGenerateForm = ref(false);
+const showGenerateForm = ref(true);
+const showAdvanced = ref(false);
 const form = useForm({
     store_id: selectedStoreId.value,
+    seed_keyword: '',
     count: 5,
     target_country: '',
     target_state: '',
@@ -154,6 +157,16 @@ const visibleTopics = computed(() => {
     return waitingTopics.value;
 });
 const isNewBatch = (topic) => Boolean(props.latestGeneration?.id) && Number(topic.ai_generation_id) === Number(props.latestGeneration.id);
+const selectKeyword = (keyword) => {
+    form.seed_keyword = keyword;
+};
+
+const blogIntent = (topic) => topic.response?.blog_intent || topic.response?.suggested_category || topic.search_intent || 'Blog article';
+const generationStep = computed(() => {
+    if (!form.processing) return null;
+    if (!form.seed_keyword) return 'Reading your store knowledge';
+    return `Researching “${form.seed_keyword}” and prioritizing blog angles`;
+});
 
 const generationStatus = computed(() => {
     if (form.processing) return 'running';
@@ -238,35 +251,54 @@ const openExistingBlog = (topic) => {
 </script>
 
 <template>
-    <Head title="Topics" />
+    <Head title="AI Blog Generation" />
     <AppLayout>
-        <template #title>Blog Topics</template>
+        <template #title>AI Blog Generation</template>
 
         <div class="space-y-6">
-            <div class="flex flex-wrap items-center justify-between gap-3">
+            <div class="flex flex-wrap items-end justify-between gap-4">
                 <div>
-                    <div class="flex items-center gap-2">
-                        <h2 class="text-base font-bold text-zinc-950">Topic ideas</h2>
-                        <InfoHint text="Generate blog ideas from your Shopify catalog, save the good ones, then open the blog editor to write the full article." />
-                    </div>
-                    <p class="text-sm text-zinc-500">Generate ideas, keep the best ones, then open the blog editor to write the full article.</p>
+                    <p class="mb-1 text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Research → outline → article</p>
+                    <h2 class="text-2xl font-black tracking-tight text-zinc-950">Turn one keyword into a publish-ready blog</h2>
+                    <p class="mt-1 max-w-2xl text-sm text-zinc-500">Discover article opportunities for your store, choose the strongest angle, then continue into the editor and optimization workflow.</p>
                 </div>
-                <button class="btn btn-primary" type="button" @click="showGenerateForm = !showGenerateForm">
-                    <X v-if="showGenerateForm" class="size-4" />
-                    <Sparkles v-else class="size-4" />
-                    {{ showGenerateForm ? 'Close topic form' : 'Generate New Topic' }}
+                <button v-if="!showGenerateForm" class="btn btn-primary" type="button" @click="showGenerateForm = true">
+                    <Sparkles class="size-4" /> Plan a new blog
                 </button>
             </div>
 
-            <section v-if="showGenerateForm" class="panel">
-                <div class="panel-header">
-                    <div>
-                        <h2 class="text-sm font-bold text-zinc-950">Generate Topic</h2>
-                        <p class="text-xs text-zinc-500">Use store knowledge, selected collections, region, intent, and tone to create topic ideas.</p>
+            <section v-if="showGenerateForm" class="overflow-hidden rounded-2xl border border-teal-100 bg-white shadow-sm">
+                <form class="space-y-5" @submit.prevent="generate">
+                    <div class="relative overflow-hidden bg-gradient-to-br from-[#073b3a] via-[#075c57] to-[#087f72] px-5 py-7 text-white sm:px-8">
+                        <div class="pointer-events-none absolute -right-16 -top-24 size-72 rounded-full border-[48px] border-white/5" />
+                        <div class="relative max-w-4xl">
+                            <div class="mb-4 flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-emerald-100"><Search class="size-4" /> Start with a seed keyword</div>
+                            <div class="flex flex-col gap-3 sm:flex-row">
+                                <div class="relative flex-1">
+                                    <input v-model="form.seed_keyword" class="!h-14 !rounded-xl !border-white/20 !bg-white !pl-5 !pr-12 !text-base !font-semibold !text-zinc-950 shadow-lg placeholder:!font-normal" placeholder="e.g. used snowboards, organic skincare, running shoes" autofocus />
+                                    <Sparkles class="absolute right-4 top-1/2 size-5 -translate-y-1/2 text-teal-600" />
+                                </div>
+                                <button class="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-[#ffcf5c] px-6 font-black text-[#173b39] shadow-lg transition hover:bg-[#ffda7c] disabled:opacity-50" :disabled="form.processing || !form.store_id || !form.seed_keyword.trim() || !hasEnoughCredits || exceedsRecommendedTopicLimit">
+                                    <LoaderCircle v-if="form.processing" class="size-5 animate-spin" /><Sparkles v-else class="size-5" /> Find blog opportunities
+                                </button>
+                            </div>
+                            <div v-if="props.keywordSuggestions?.length" class="mt-5 flex flex-wrap items-center gap-2">
+                                <span class="mr-1 text-xs font-semibold text-emerald-100">Suggested from your store</span>
+                                <button v-for="keyword in props.keywordSuggestions" :key="keyword" type="button" class="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white hover:text-teal-800" @click="selectKeyword(keyword)">{{ keyword }}</button>
+                            </div>
+                        </div>
                     </div>
-                </div>
-                <form class="panel-body space-y-5" @submit.prevent="generate">
-                    <div class="grid gap-4 lg:grid-cols-4">
+
+                    <div class="space-y-5 px-5 pb-5 sm:px-8">
+                    <div class="grid gap-3 sm:grid-cols-3">
+                        <div class="flex items-center gap-3 rounded-xl bg-teal-50 p-4"><Target class="size-5 text-teal-700" /><div><p class="text-xs font-semibold uppercase text-teal-700">Output</p><p class="font-bold text-zinc-900">{{ form.count }} blog ideas</p></div></div>
+                        <div class="flex items-center gap-3 rounded-xl bg-amber-50 p-4"><Coins class="size-5 text-amber-700" /><div><p class="text-xs font-semibold uppercase text-amber-700">Exact cost</p><p class="font-bold text-zinc-900">{{ generationCreditCost }} credits</p></div></div>
+                        <div class="flex items-center gap-3 rounded-xl bg-violet-50 p-4"><Sparkles class="size-5 text-violet-700" /><div><p class="text-xs font-semibold uppercase text-violet-700">Asset type</p><p class="font-bold text-zinc-900">Blog articles only</p></div></div>
+                    </div>
+
+                    <button type="button" class="flex items-center gap-2 text-sm font-bold text-zinc-700" @click="showAdvanced = !showAdvanced"><ChevronDown class="size-4 transition" :class="{ 'rotate-180': showAdvanced }" /> Fine-tune research</button>
+
+                    <div v-show="showAdvanced" class="grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 lg:grid-cols-4">
                         <div class="lg:col-span-2">
                             <label>Store</label>
                             <select v-model="form.store_id">
@@ -289,7 +321,7 @@ const openExistingBlog = (topic) => {
                         </div>
                     </div>
 
-                    <div class="grid gap-4 lg:grid-cols-5">
+                    <div v-show="showAdvanced" class="grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 lg:grid-cols-5">
                         <div>
                             <label>Country</label>
                             <select v-model="form.target_country">
@@ -321,7 +353,7 @@ const openExistingBlog = (topic) => {
                         </div>
                     </div>
 
-                    <div class="grid gap-4 lg:grid-cols-3">
+                    <div v-show="showAdvanced" class="grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 lg:grid-cols-3">
                         <div>
                             <label>Blog tone</label>
                             <select v-model="form.tone" multiple class="min-h-36">
@@ -354,7 +386,7 @@ const openExistingBlog = (topic) => {
                                 <div class="flex items-center gap-2 font-semibold text-zinc-800">
                                     <LoaderCircle v-if="form.processing || generationStatus === 'running'" class="size-4 animate-spin text-teal-700" />
                                     <Sparkles v-else class="size-4 text-teal-700" />
-                                    <span>{{ form.processing ? 'Generating topic ideas' : `Latest generation: ${generationStatus}` }}</span>
+                                    <span>{{ generationStep || (form.processing ? 'Researching blog opportunities' : `Latest research: ${generationStatus}`) }}</span>
                                 </div>
                                 <span class="text-xs font-semibold text-zinc-600">{{ generationProgress }}%</span>
                             </div>
@@ -376,11 +408,8 @@ const openExistingBlog = (topic) => {
                     </div>
 
                     <div class="flex justify-end">
-                        <button class="btn btn-primary min-w-48" :disabled="form.processing || !form.store_id || !hasEnoughCredits || exceedsRecommendedTopicLimit">
-                            <LoaderCircle v-if="form.processing" class="size-4 animate-spin" />
-                            <Sparkles v-else class="size-4" />
-                            Generate Topic
-                        </button>
+                        <button type="button" class="text-xs font-bold text-zinc-500 hover:text-zinc-900" @click="showGenerateForm = false">Hide planner</button>
+                    </div>
                     </div>
                 </form>
             </section>
@@ -390,10 +419,10 @@ const openExistingBlog = (topic) => {
                     <div class="flex flex-wrap items-center justify-between gap-3">
                         <div>
                             <div class="flex items-center gap-2">
-                                <h2 class="text-sm font-bold text-zinc-950">Topic review</h2>
-                                <InfoHint text="Step 1: review new ideas. Step 2: move the keepers into Ready to write. Step 3: click Write blog to open the blog editor." />
+                                <h2 class="text-sm font-bold text-zinc-950">Blog opportunities</h2>
+                                <InfoHint text="Every result creates a blog article. Intent labels explain which customer need or store page the article should support." />
                             </div>
-                            <p class="text-xs text-zinc-500">Step 1 review ideas. Step 2 move good ones to Ready to write. Step 3 write the full blog.</p>
+                            <p class="text-xs text-zinc-500">Compare the angles, save strong ideas, or create a blog draft immediately.</p>
                         </div>
                         <button class="btn btn-primary" type="button" :disabled="!selectedTopics.length || draftForm.processing" @click="generateSelectedBlogs">
                             <LoaderCircle v-if="draftForm.processing" class="size-4 animate-spin" />
@@ -440,7 +469,8 @@ const openExistingBlog = (topic) => {
                                         <span class="font-bold leading-6">{{ topic.title }}</span>
                                     </label>
                                     <div class="mt-1 flex flex-wrap items-center gap-2 text-xs text-zinc-500">
-                                        <span>{{ topic.store?.name }} · {{ topic.search_intent ?? 'intent pending' }}</span>
+                                        <span class="badge bg-violet-100 text-violet-800">Blog · {{ blogIntent(topic) }}</span>
+                                        <span>{{ topic.store?.name }}</span>
                                         <span v-if="isNewBatch(topic)" class="badge bg-teal-100 text-teal-800">New batch</span>
                                         <span v-if="topic.blogs_count" class="badge bg-indigo-100 text-indigo-800">Blog ready</span>
                                     </div>
@@ -461,8 +491,20 @@ const openExistingBlog = (topic) => {
                                     <dd class="mt-1 text-zinc-800">{{ topic.estimated_article_size ?? '-' }}</dd>
                                 </div>
                                 <div>
-                                    <dt class="text-xs font-semibold uppercase text-zinc-500">Suggested category</dt>
-                                    <dd class="mt-1 text-zinc-800">{{ topic.response?.suggested_category || topic.product_category || '-' }}</dd>
+                                    <dt class="text-xs font-semibold uppercase text-zinc-500">Article intent</dt>
+                                    <dd class="mt-1 text-zinc-800">{{ blogIntent(topic) }}</dd>
+                                </div>
+                                <div v-if="topic.response?.research?.sources?.length">
+                                    <dt class="text-xs font-semibold uppercase text-zinc-500">SERP research</dt>
+                                    <dd class="mt-1 text-zinc-800">{{ topic.response.research.sources.length }} sources analyzed</dd>
+                                </div>
+                                <div v-if="topic.response?.research?.target_word_count">
+                                    <dt class="text-xs font-semibold uppercase text-zinc-500">Research benchmark</dt>
+                                    <dd class="mt-1 text-zinc-800">~{{ topic.response.research.target_word_count.toLocaleString() }} words</dd>
+                                </div>
+                                <div v-if="topic.response?.why_recommended" class="sm:col-span-2 rounded-lg bg-teal-50 p-3">
+                                    <dt class="text-xs font-semibold uppercase text-teal-700">Why this is recommended</dt>
+                                    <dd class="mt-1 text-zinc-800">{{ topic.response.why_recommended }}</dd>
                                 </div>
                                 <div class="sm:col-span-2">
                                     <dt class="text-xs font-semibold uppercase text-zinc-500">Outline</dt>
@@ -477,7 +519,7 @@ const openExistingBlog = (topic) => {
                                     <FilePlus2 class="size-4" />View blog
                                 </button>
                                 <button v-else-if="topic.status !== 'rejected'" class="btn btn-primary" title="Generate blog" @click="generateBlog(topic)">
-                                    <FilePlus2 class="size-4" />Write blog
+                                    <FilePlus2 class="size-4" />Create blog
                                 </button>
                                 <button v-if="topic.status !== 'approved' && topic.status !== 'rejected'" class="btn btn-danger" title="Reject" @click="reject(topic)">
                                     <X class="size-4" />Skip

@@ -87,7 +87,7 @@ const customerItems = computed(() => [
     { href: '/billing', label: 'Billing', section: 'Overview', icon: CreditCard, show: permissions.value['billing.manage'] || permissions.value['stores.manage'], locked: false },
     { href: '/products', label: 'Products', section: 'Content', icon: Package, show: permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: !planAccess.value.products },
     { href: '/collections', label: 'Collections', section: 'Content', icon: Layers, show: permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: !planAccess.value.collections },
-    { href: '/topics', label: 'Topics', section: 'Content', icon: Lightbulb, show: permissions.value['topics.manage'], locked: !planAccess.value.topics },
+    { href: '/topics', label: 'AI Blog Generation', section: 'Content', icon: Lightbulb, show: permissions.value['topics.manage'], locked: !planAccess.value.topics },
     { href: '/blogs', label: 'Blogs', section: 'Content', icon: FileText, show: permissions.value['blogs.edit'] || permissions.value['blogs.approve'], locked: !planAccess.value.blogs },
     { href: '/blogs?status=scheduled', label: 'Schedule', section: 'Content', icon: CalendarClock, show: permissions.value['blogs.approve'], locked: !planAccess.value.schedule },
     { href: '/rank-tracking', label: 'Keyword Tracking', section: 'Growth', icon: LineChart, show: true, locked: !planAccess.value.rank_tracking },

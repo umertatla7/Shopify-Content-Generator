@@ -18,6 +18,7 @@ class BlogTopicService
         private readonly AIProviderService $ai,
         private readonly UsageTrackingService $usage,
         private readonly CreditService $credits,
+        private readonly SearchResearchService $research,
     ) {}
 
     /**
@@ -33,7 +34,10 @@ class BlogTopicService
             ->where('status', 'completed')
             ->latest()
             ->first();
-        $knowledgeBase = $store->knowledgeBase()->first();
+        $searchResearch = $this->searchResearch($store, $options);
+        if ($searchResearch) {
+            $options['search_research'] = $searchResearch;
+        }
         $prompt = $this->prompt($store, $analysis, $options, $count);
 
         $generation = AIGeneration::query()->create([
@@ -106,7 +110,10 @@ class BlogTopicService
                         'product_category' => $options['product_category'] ?? implode(', ', $options['collection_titles'] ?? []),
                         'status' => 'generated',
                         'prompt' => $generation->prompt,
-                        'response' => $topic,
+                        'response' => array_filter([
+                            ...$topic,
+                            'research' => $options['search_research'] ?? null,
+                        ], fn ($value) => $value !== null),
                     ]);
                 });
 
@@ -158,7 +165,7 @@ class BlogTopicService
             ->get(['title', 'primary_keyword', 'search_intent', 'product_category'])
             ->toArray();
 
-        return 'Generate SEO and AEO blog topic ideas for this Shopify store based on the editable store knowledge base and selected filters. Return JSON {"topics":[{"title":"","primary_keyword":"","secondary_keywords":[],"search_intent":"","suggested_category":"","estimated_article_size":"1200-1500 words","suggested_outline":[],"related_products":[],"related_collections":[],"opportunity_score":80}]}. Each topic must be unique, specific, and tied to the selected collections/products. Do not create topics for unrelated product families. Do not repeat existing topic angles, titles, or primary keywords. If selected collections are provided, every topic must clearly relate to those collections. '.
+        return 'Act as an SEO blog strategist for this Shopify store. Every result must be a BLOG ARTICLE idea. Never propose creating or editing a product page, collection page, landing page, or category page. A label such as Collection support or Product support describes the article intent and internal-link destination only; the generated asset is still a blog post. Use the seed keyword when supplied and expand it into distinct, useful article angles grounded in the store catalog and audience. Return JSON {"topics":[{"title":"","primary_keyword":"","secondary_keywords":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving|Seasonal","intent_explanation":"","why_recommended":"","suggested_category":"","estimated_article_size":"1200-1500 words","suggested_outline":[],"related_products":[],"related_collections":[],"opportunity_score":80}]}. Each topic must be unique, specific, and tied to the selected collections/products. Do not create topics for unrelated product families. Do not repeat existing topic angles, titles, or primary keywords. If selected collections are provided, every topic must clearly relate to those collections. '.
             json_encode([
                 'count' => $count,
                 'store' => $store->only(['name', 'shop_domain', 'country', 'currency', 'default_language', 'primary_locale', 'timezone', 'brand_tone']),
@@ -213,6 +220,22 @@ class BlogTopicService
             'product_type' => $product->product_type,
             'collections' => collect($product->collections ?? [])->pluck('title')->filter()->values()->all(),
         ])->all();
+    }
+
+    private function searchResearch(ShopifyStore $store, array $options): ?array
+    {
+        $seedKeyword = trim((string) ($options['seed_keyword'] ?? ''));
+
+        if ($seedKeyword === '' || ! $this->research->configured()) {
+            return null;
+        }
+
+        try {
+            return $this->research->research($seedKeyword, $store->shop_domain);
+        } catch (Throwable) {
+            // Topic generation remains available if the external search provider is temporarily unavailable.
+            return null;
+        }
     }
 
     private function existingTopicFingerprints(ShopifyStore $store): array
