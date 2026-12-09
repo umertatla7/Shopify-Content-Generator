@@ -327,6 +327,29 @@ class AdminAccountController extends Controller
         return back()->with('status', 'Account package updated.');
     }
 
+    public function resetOnboarding(Request $request, Account $account): RedirectResponse
+    {
+        abort_unless($request->user()->isPlatformAdmin(), 403);
+
+        $settings = $account->settings ?? [];
+        $previous = data_get($settings, 'onboarding_v2');
+        unset($settings['onboarding_v2']);
+        $account->update(['settings' => $settings ?: null]);
+
+        $this->activity(
+            $request,
+            $account,
+            'admin.onboarding.reset',
+            'onboarding',
+            'success',
+            "Admin reset the setup wizard for {$account->name}.",
+            is_array($previous) ? $previous : null,
+            ['step' => 'prepare']
+        );
+
+        return back()->with('status', 'Setup wizard reset. Refresh the app in Shopify to start again.');
+    }
+
     public function adjustCredits(Request $request, Account $account): RedirectResponse
     {
         abort_unless($request->user()->isPlatformAdmin(), 403);

@@ -82,6 +82,7 @@ Route::middleware('auth')->group(function (): void {
         Route::post('/accounts', [AdminAccountController::class, 'store'])->name('accounts.store');
         Route::get('/accounts/{account}', [AdminAccountController::class, 'show'])->name('accounts.show');
         Route::patch('/accounts/{account}', [AdminAccountController::class, 'update'])->name('accounts.update');
+        Route::post('/accounts/{account}/onboarding/reset', [AdminAccountController::class, 'resetOnboarding'])->name('accounts.onboarding.reset');
         Route::patch('/accounts/{account}/package', [AdminAccountController::class, 'updatePackage'])->name('accounts.package.update');
         Route::post('/accounts/{account}/credits', [AdminAccountController::class, 'adjustCredits'])->name('accounts.credits.adjust');
         Route::patch('/accounts/{account}/stores/{store}', [AdminAccountController::class, 'updateStore'])->name('accounts.stores.update');

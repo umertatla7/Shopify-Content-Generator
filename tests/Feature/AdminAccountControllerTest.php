@@ -20,6 +20,29 @@ class AdminAccountControllerTest extends TestCase
 {
     use RefreshDatabase;
 
+    public function test_platform_admin_can_reset_customer_onboarding_without_removing_store_data(): void
+    {
+        [$admin, $account, $store] = $this->makeAdminAndCustomerAccount();
+        $account->update(['settings' => [
+            'onboarding_v2' => ['step' => 'complete', 'goal' => 'seo', 'completed_at' => now()->toIso8601String()],
+            'unrelated_setting' => 'keep-me',
+        ]]);
+
+        $this->actingAs($admin)
+            ->post("/admin/accounts/{$account->id}/onboarding/reset")
+            ->assertRedirect()
+            ->assertSessionHas('status', 'Setup wizard reset. Refresh the app in Shopify to start again.');
+
+        $account->refresh();
+        $this->assertNull(data_get($account->settings, 'onboarding_v2'));
+        $this->assertSame('keep-me', data_get($account->settings, 'unrelated_setting'));
+        $this->assertDatabaseHas('shopify_stores', ['id' => $store->id, 'account_id' => $account->id]);
+        $this->assertDatabaseHas('activity_logs', [
+            'account_id' => $account->id,
+            'action' => 'admin.onboarding.reset',
+        ]);
+    }
+
     public function test_admin_assigned_paid_plan_grants_an_auditable_test_entitlement(): void
     {
         $admin = User::factory()->create(['global_role' => 'super_admin']);
@@ -181,5 +204,29 @@ class AdminAccountControllerTest extends TestCase
                 ->has('recentFailures.analysis', 1)
                 ->has('activity', 1)
             );
+    }
+
+    private function makeAdminAndCustomerAccount(): array
+    {
+        $admin = User::factory()->create(['global_role' => 'super_admin']);
+        $owner = User::factory()->create();
+        $account = Account::query()->create([
+            'owner_id' => $owner->id,
+            'name' => 'Wizard Test Store',
+            'slug' => 'wizard-test-store',
+            'plan_key' => 'free',
+            'status' => 'active',
+            'credit_balance' => 500,
+        ]);
+        $store = ShopifyStore::query()->create([
+            'account_id' => $account->id,
+            'connected_by' => $owner->id,
+            'name' => 'Wizard Test Store',
+            'shop_domain' => 'wizard-test-store.myshopify.com',
+            'shop_url' => 'https://wizard-test-store.myshopify.com',
+            'status' => 'connected',
+        ]);
+
+        return [$admin, $account, $store];
     }
 }

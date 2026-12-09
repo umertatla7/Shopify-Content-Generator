@@ -2,7 +2,7 @@
 import { computed, reactive, ref, watch } from 'vue';
 import { Head, Link, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
-import { Coins, Cpu, ExternalLink, Package, RefreshCw, Settings, Store, TriangleAlert, UserRound, Users } from 'lucide-vue-next';
+import { Coins, Cpu, ExternalLink, Package, RefreshCcw, RefreshCw, Settings, Store, TriangleAlert, UserRound, Users } from 'lucide-vue-next';
 
 const props = defineProps({
     account: Object,
@@ -88,6 +88,10 @@ const adjustCredits = () => creditForm.post(`/admin/accounts/${props.account.id}
     onSuccess: () => creditForm.reset('credits', 'note'),
 });
 const saveStore = (store) => router.patch(`/admin/accounts/${props.account.id}/stores/${store.id}`, storeForms[store.id], { preserveScroll: true });
+const resetOnboarding = () => {
+    if (!window.confirm(`Restart the setup wizard for ${props.account.name}? Store data and billing will not be changed.`)) return;
+    router.post(`/admin/accounts/${props.account.id}/onboarding/reset`, {}, { preserveScroll: true });
+};
 </script>
 
 <template>
@@ -95,12 +99,18 @@ const saveStore = (store) => router.patch(`/admin/accounts/${props.account.id}/s
     <AppLayout>
         <template #title>Customer Detail</template>
 
-        <div class="mb-4">
-            <Link href="/admin/accounts" class="text-sm font-semibold text-teal-700">Back to customers</Link>
-            <h2 class="mt-1 text-2xl font-bold text-zinc-950">{{ props.account.name }}</h2>
-            <p class="text-sm text-zinc-500">
-                {{ primaryStore?.name || 'No store connected' }} · {{ props.account.owner?.email ?? props.account.billing_email ?? 'No billing email' }} · {{ props.account.plan_key }}
-            </p>
+        <div class="mb-4 flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+            <div>
+                <Link href="/admin/accounts" class="text-sm font-semibold text-teal-700">Back to customers</Link>
+                <h2 class="mt-1 text-2xl font-bold text-zinc-950">{{ props.account.name }}</h2>
+                <p class="text-sm text-zinc-500">
+                    {{ primaryStore?.name || 'No store connected' }} · {{ props.account.owner?.email ?? props.account.billing_email ?? 'No billing email' }} · {{ props.account.plan_key }}
+                </p>
+            </div>
+            <button type="button" class="btn btn-secondary shrink-0" @click="resetOnboarding">
+                <RefreshCcw class="size-4" />
+                Reset setup wizard
+            </button>
         </div>
 
         <section class="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
