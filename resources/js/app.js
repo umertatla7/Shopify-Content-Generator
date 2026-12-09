@@ -65,6 +65,6 @@ createInertiaApp({
         }).observe(el, { childList: true, subtree: true });
     },
     progress: {
-        color: '#0f766e',
+        color: '#4f46e5',
     },
 });

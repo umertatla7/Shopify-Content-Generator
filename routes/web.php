@@ -68,6 +68,8 @@ Route::get('/shopify/oauth/callback', [ShopifyInstallController::class, 'callbac
 Route::middleware('auth')->group(function (): void {
     Route::get('/dashboard', DashboardController::class)->name('dashboard');
     Route::get('/onboarding', OnboardingController::class)->name('onboarding');
+    Route::patch('/onboarding', [OnboardingController::class, 'update'])->name('onboarding.update');
+    Route::post('/onboarding/audit', [OnboardingController::class, 'audit'])->name('onboarding.audit');
     Route::delete('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
 
     Route::prefix('admin')->name('admin.')->group(function (): void {

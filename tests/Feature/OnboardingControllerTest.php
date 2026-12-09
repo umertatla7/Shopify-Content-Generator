@@ -151,6 +151,78 @@ class OnboardingControllerTest extends TestCase
         $this->assertSame('completed', $latest->status);
     }
 
+    public function test_onboarding_goal_and_step_are_saved_between_visits(): void
+    {
+        [$user, $account] = $this->makeCustomerAccount();
+
+        $this->withHeader('User-Agent', 'Shopify Test Browser')
+            ->withSession($this->verifiedShopifySession($account->id))
+            ->actingAs($user)
+            ->patch('/onboarding', [
+                'goal' => 'content',
+                'step' => 'profile',
+            ])
+            ->assertRedirect();
+
+        $state = $account->fresh()->settings['onboarding_v2'];
+        $this->assertSame(2, $state['version']);
+        $this->assertSame('content', $state['goal']);
+        $this->assertSame('profile', $state['step']);
+    }
+
+    public function test_confirmed_profile_updates_the_shared_store_knowledge_base(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount();
+
+        $profile = [
+            'brand_name' => 'Acme Outdoors',
+            'country' => 'United States',
+            'language' => 'en',
+            'brand_voice' => 'Clear and adventurous',
+            'primary_products' => ['Hiking packs'],
+            'attributes' => ['Lightweight'],
+            'audience' => ['Weekend hikers'],
+        ];
+
+        $this->withHeader('User-Agent', 'Shopify Test Browser')
+            ->withSession($this->verifiedShopifySession($account->id))
+            ->actingAs($user)
+            ->patch('/onboarding', [
+                'goal' => 'content',
+                'step' => 'plan',
+                'profile' => $profile,
+            ])
+            ->assertRedirect();
+
+        $knowledge = $store->fresh()->knowledgeBase;
+        $this->assertSame('Acme Outdoors', $knowledge->brand_profile['name']);
+        $this->assertTrue($knowledge->brand_profile['confirmed_by_merchant']);
+        $this->assertSame(['Weekend hikers'], $knowledge->audience_profile['segments']);
+        $this->assertSame(['Hiking packs'], $knowledge->product_insights['primary_products']);
+        $this->assertSame('Clear and adventurous', $store->fresh()->brand_tone);
+    }
+
+    public function test_finishing_onboarding_records_completion(): void
+    {
+        [$user, $account] = $this->makeCustomerAccount();
+
+        $this->withHeader('User-Agent', 'Shopify Test Browser')
+            ->withSession($this->verifiedShopifySession($account->id))
+            ->actingAs($user)
+            ->patch('/onboarding', [
+                'goal' => 'seo',
+                'step' => 'complete',
+                'selected_plan' => 'free',
+                'completed' => true,
+            ])
+            ->assertRedirect();
+
+        $state = $account->fresh()->settings['onboarding_v2'];
+        $this->assertSame('complete', $state['step']);
+        $this->assertSame('free', $state['selected_plan']);
+        $this->assertNotEmpty($state['completed_at']);
+    }
+
     private function makeCustomerAccount(): array
     {
         $user = User::factory()->create();

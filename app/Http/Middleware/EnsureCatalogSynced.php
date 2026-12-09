@@ -46,6 +46,7 @@ class EnsureCatalogSynced
         return $request->routeIs(
             'shopify.*',
             'onboarding',
+            'onboarding.*',
             'logout',
             'stores.index',
             'stores.store',

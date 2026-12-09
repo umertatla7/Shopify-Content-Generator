@@ -293,6 +293,22 @@ class BillingController extends Controller
             $subscription?->only(['id', 'plan_id', 'status', 'external_id']) ?? ['plan_key' => 'free']
         );
 
+        $onboarding = data_get($account->settings, 'onboarding_v2', []);
+        if ($subscription && ($onboarding['step'] ?? null) === 'plan' && blank($onboarding['completed_at'] ?? null)) {
+            $settings = $account->settings ?? [];
+            $onboarding['step'] = 'complete';
+            $onboarding['completed_at'] = now()->toIso8601String();
+            $onboarding['updated_at'] = now()->toIso8601String();
+            data_set($settings, 'onboarding_v2', $onboarding);
+            $account->update(['settings' => $settings]);
+
+            $destination = ($onboarding['goal'] ?? null) === 'content'
+                ? route('products.index')
+                : route('store-audit.index');
+
+            return redirect()->to($destination)->with('status', "Billing confirmed. {$subscription->plan?->name} is now active.");
+        }
+
         return redirect()->route('billing.index')->with('status', $subscription
             ? "Billing confirmed. {$subscription->plan?->name} is now active."
             : 'Billing check completed. No active paid subscription was found.');

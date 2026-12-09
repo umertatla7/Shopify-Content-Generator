@@ -633,10 +633,12 @@ class ShopifyInstallController extends Controller
             return true;
         }
 
-        return ! $store->products()->exists()
+        $onboardingCompleted = filled(data_get($store->account?->settings, 'onboarding_v2.completed_at'));
+
+        return ! $onboardingCompleted || (! $store->products()->exists()
             && ! $store->collections()->exists()
             && ! $store->pages()->exists()
-            && ! $store->existingBlogs()->exists();
+            && ! $store->existingBlogs()->exists());
     }
 
     private function notifyAdminOfNewSignup(array $identity, ShopifyStore $store): void
