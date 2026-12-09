@@ -73,13 +73,20 @@ class StubAIProviderService implements AIProviderInterface
             'summary' => 'This store sells curated ecommerce products and should publish practical buying guides, collection explainers, and comparison content grounded in synced Shopify product and page data.',
             'brand_profile' => [
                 'voice' => 'Helpful, confident, product-aware, and easy to understand.',
+                'tone_options' => ['Helpful and practical', 'Expert and reassuring', 'Friendly and conversational'],
                 'positioning' => 'A trustworthy store helping shoppers choose the right product with clear guidance.',
             ],
             'audience_profile' => [
                 'primary_audience' => 'Shoppers comparing products before purchase.',
+                'segments' => ['Comparison shoppers', 'First-time buyers', 'Value-conscious customers'],
+                'target_customers' => ['Online shoppers seeking trustworthy product guidance'],
                 'needs' => ['Product education', 'Confidence before buying', 'Clear benefits and use cases'],
             ],
-            'product_insights' => ['Group blogs around best-selling product types and collection-level purchase intent.'],
+            'product_insights' => [
+                'primary_products' => ['Best sellers', 'Seasonal collections', 'Giftable products'],
+                'key_attributes' => ['Clear benefits', 'Practical use cases', 'Easy comparison'],
+                'customer_use_cases' => ['Everyday use', 'Gifting', 'Product comparison'],
+            ],
             'collection_insights' => ['Use collection guides to connect informational content to commercial product discovery.'],
             'content_insights' => ['Add FAQs, product links, and collection CTAs in every article.'],
             'seo_opportunities' => ['Buying guides', 'Gift guides', 'How to choose articles', 'Collection comparison articles'],

@@ -27,6 +27,7 @@ class BlogPublishControllerTest extends TestCase
             'name' => 'Acme',
             'slug' => 'acme',
             'plan_key' => 'free',
+            'settings' => ['onboarding_v2' => ['completed_at' => now()->toIso8601String()]],
         ]);
 
         $role = Role::query()->create([

@@ -70,6 +70,7 @@ Route::middleware('auth')->group(function (): void {
     Route::get('/onboarding', OnboardingController::class)->name('onboarding');
     Route::patch('/onboarding', [OnboardingController::class, 'update'])->name('onboarding.update');
     Route::post('/onboarding/audit', [OnboardingController::class, 'audit'])->name('onboarding.audit');
+    Route::post('/onboarding/profile-suggestions', [OnboardingController::class, 'refreshProfile'])->name('onboarding.profile-suggestions');
     Route::delete('/logout', [AuthenticatedSessionController::class, 'destroy'])->name('logout');
 
     Route::prefix('admin')->name('admin.')->group(function (): void {

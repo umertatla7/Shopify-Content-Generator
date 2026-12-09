@@ -6,10 +6,12 @@ use App\Models\Plan;
 use App\Models\ShopifyStore;
 use App\Models\StoreAnalysis;
 use App\Services\StoreAnalysisService;
+use App\Services\StoreKnowledgeBaseService;
 use App\Support\CatalogAccess;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -109,6 +111,43 @@ class OnboardingController extends Controller
         return back()->with('status', 'Your first store check is ready.');
     }
 
+    public function refreshProfile(Request $request, StoreKnowledgeBaseService $knowledge): RedirectResponse
+    {
+        $account = $request->user()->currentAccount;
+        abort_unless($account, 404);
+
+        $store = ShopifyStore::query()
+            ->forAccount($account->id)
+            ->where('status', 'connected')
+            ->latest('id')
+            ->firstOrFail();
+        $this->authorize('view', $store);
+
+        $force = $request->boolean('force');
+        $existing = $store->knowledgeBase()->first();
+        if ($force || ! $existing || $existing->status !== 'completed') {
+            $this->extendExecutionLimit();
+            $generated = $knowledge->generate($store, $request->user());
+
+            if ($generated->status !== 'completed') {
+                return back()->withErrors([
+                    'profile_suggestions' => $generated->error_message ?: 'Store suggestions could not be prepared. Please try again.',
+                ]);
+            }
+        }
+
+        $settings = $account->settings ?? [];
+        $state = array_merge(Arr::get($settings, 'onboarding_v2', []), [
+            'goal' => 'content',
+            'step' => 'profile',
+            'updated_at' => now()->toIso8601String(),
+        ]);
+        Arr::set($settings, 'onboarding_v2', $state);
+        $account->update(['settings' => $settings]);
+
+        return back()->with('status', $force ? 'Store suggestions refreshed.' : 'Your store profile is ready to review.');
+    }
+
     private function wizardState(array $settings, bool $hasSyncedCatalog): array
     {
         return array_merge([
@@ -127,27 +166,72 @@ class OnboardingController extends Controller
         $brand = $knowledge?->brand_profile ?? [];
         $audience = $knowledge?->audience_profile ?? [];
         $productInsights = $knowledge?->product_insights ?? [];
-        $productTypes = $store->products()->whereNotNull('product_type')->pluck('product_type')
-            ->filter()->countBy()->sortDesc()->keys()->take(6)->values()->all();
-        $vendors = $store->products()->whereNotNull('vendor')->pluck('vendor')
-            ->filter()->countBy()->sortDesc()->keys()->take(4)->values()->all();
+        $products = $store->products()->get(['title', 'product_type', 'vendor', 'tags']);
+        $productTypes = $products->pluck('product_type')->filter()->countBy()->sortDesc()->keys()->values()->all();
+        $collectionTitles = $store->collections()->pluck('title')->filter()->values()->all();
+        $vendors = $products->pluck('vendor')->filter()->map(fn ($value) => Str::lower(trim((string) $value)))->unique()->all();
+
+        $primaryProducts = $this->cleanSuggestions([
+            ...Arr::wrap($analysis?->main_product_categories),
+            ...$this->suggestionValues(data_get($productInsights, 'primary_products')),
+            ...$productTypes,
+            ...$collectionTitles,
+        ], 10, [$store->name]);
+
+        $tagCandidates = $products->flatMap(function ($product): array {
+            $tags = is_array($product->tags) ? $product->tags : preg_split('/\s*,\s*/', (string) $product->tags);
+
+            return Arr::wrap($tags);
+        })->filter()->countBy()->sortDesc()->keys()->take(12)->all();
+
+        $attributes = $this->cleanSuggestions([
+            ...$this->suggestionValues(data_get($productInsights, 'key_attributes')),
+            ...$this->suggestionValues(data_get($productInsights, 'attributes')),
+            ...$this->suggestionValues(data_get($brand, 'differentiators')),
+            ...$tagCandidates,
+        ], 12, [$store->name, ...$vendors]);
+
+        $audiences = $this->cleanSuggestions([
+            ...$this->suggestionValues(data_get($audience, 'segments')),
+            ...$this->suggestionValues(data_get($audience, 'target_customers')),
+            ...$this->suggestionValues(data_get($audience, 'primary_audience')),
+            ...$this->suggestionValues(data_get($audience, 'needs')),
+            ...Arr::wrap($analysis?->target_audience),
+        ], 10);
+
+        if ($audiences === []) {
+            $audiences = collect($primaryProducts)->take(4)
+                ->map(fn (string $product): string => Str::of($product)->lower()->finish(' shoppers')->ucfirst()->toString())
+                ->values()->all();
+        }
+
+        $voiceOptions = $this->cleanSuggestions([
+            $store->brand_tone,
+            data_get($response, 'brand_voice_summary'),
+            ...$this->suggestionValues(data_get($brand, 'voice')),
+            ...$this->suggestionValues(data_get($brand, 'tone')),
+            ...$this->suggestionValues(data_get($brand, 'tone_options')),
+            'Helpful, practical, and trustworthy',
+            'Expert, clear, and reassuring',
+            'Friendly, approachable, and conversational',
+            'Confident, concise, and product-focused',
+            $this->adventurousVoice($primaryProducts),
+        ], 6);
 
         return [
             'brand_name' => data_get($brand, 'name') ?: data_get($brand, 'brand_name') ?: $store->name,
             'country' => $store->country ?: data_get($store->metadata, 'country_name') ?: '',
             'language' => $store->default_language ?: 'en',
-            'brand_voice' => $store->brand_tone ?: data_get($response, 'brand_voice_summary') ?: data_get($brand, 'voice') ?: '',
-            'primary_products' => array_values(array_slice(array_unique(array_filter([
-                ...Arr::wrap($analysis?->main_product_categories), ...$productTypes,
-            ])), 0, 6)),
-            'attributes' => array_values(array_slice(array_unique(array_filter([
-                ...Arr::wrap(data_get($productInsights, 'key_attributes')),
-                ...Arr::wrap(data_get($brand, 'differentiators')), ...$vendors,
-            ])), 0, 8)),
-            'audience' => array_values(array_slice(array_unique(array_filter([
-                ...Arr::wrap(data_get($audience, 'segments')),
-                ...Arr::wrap(data_get($audience, 'target_customers')), $analysis?->target_audience,
-            ])), 0, 6)),
+            'brand_voice' => $voiceOptions[0] ?? '',
+            'primary_products' => array_slice($primaryProducts, 0, 4),
+            'attributes' => array_slice($attributes, 0, 5),
+            'audience' => array_slice($audiences, 0, 4),
+            'options' => [
+                'brand_voice' => $voiceOptions,
+                'primary_products' => $primaryProducts,
+                'attributes' => $attributes,
+                'audience' => $audiences,
+            ],
             'sources' => [
                 'brand_name' => 'Shopify', 'country' => 'Shopify', 'language' => 'Shopify',
                 'brand_voice' => $store->brand_tone ? 'Shopify' : 'AI suggestion',
@@ -156,6 +240,44 @@ class OnboardingController extends Controller
                 'audience' => $analysis || $knowledge ? 'AI suggestion' : 'Needs confirmation',
             ],
         ];
+    }
+
+    private function suggestionValues(mixed $value): array
+    {
+        if (is_string($value)) return [$value];
+        if (! is_array($value)) return [];
+
+        return collect($value)->flatMap(fn ($item) => $this->suggestionValues($item))->all();
+    }
+
+    private function cleanSuggestions(array $values, int $limit, array $excluded = []): array
+    {
+        $excluded = collect($excluded)->filter()->map(fn ($value) => Str::lower(trim((string) $value)))->all();
+
+        return collect($values)
+            ->flatMap(fn ($value) => $this->suggestionValues($value))
+            ->map(fn ($value) => trim(preg_replace('/\s+/', ' ', strip_tags((string) $value)) ?? ''))
+            ->filter(fn (string $value) => $value !== '' && mb_strlen($value) <= 100)
+            ->reject(function (string $value) use ($excluded): bool {
+                $normalized = Str::lower($value);
+
+                return in_array($normalized, $excluded, true)
+                    || str_contains($normalized, 'http://')
+                    || str_contains($normalized, 'https://')
+                    || str_contains($normalized, 'vendor');
+            })
+            ->unique(fn (string $value) => Str::lower($value))
+            ->take($limit)
+            ->values()->all();
+    }
+
+    private function adventurousVoice(array $products): ?string
+    {
+        $catalog = Str::lower(implode(' ', $products));
+
+        return Str::contains($catalog, ['snow', 'sport', 'outdoor', 'hiking', 'fitness', 'adventure'])
+            ? 'Adventurous, energetic, and knowledgeable'
+            : null;
     }
 
     private function auditPreview(?StoreAnalysis $analysis): ?array

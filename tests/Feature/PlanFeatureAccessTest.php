@@ -169,6 +169,7 @@ class PlanFeatureAccessTest extends TestCase
             'name' => 'Acme',
             'slug' => 'acme',
             'plan_key' => 'preview-test',
+            'settings' => ['onboarding_v2' => ['completed_at' => now()->toIso8601String()]],
         ]);
 
         $role = Role::query()->create([

@@ -143,7 +143,7 @@ class StoreKnowledgeBaseService
 
     private function prompt(ShopifyStore $store, array $snapshot): string
     {
-        return 'Build an editable knowledge base for this Shopify store so future SEO blog topics and articles stay accurate to the store. Return JSON with keys: summary, brand_profile, audience_profile, product_insights, collection_insights, content_insights, seo_opportunities. Keep it factual and grounded only in the provided store data. '.
+        return 'Build an editable knowledge base for this Shopify store so future SEO blog topics and articles stay accurate to the store. Return valid JSON with this structure: {"summary":"","brand_profile":{"name":"","voice":"","tone_options":[],"positioning":"","differentiators":[]},"audience_profile":{"primary_audience":"","segments":[],"target_customers":[],"needs":[]},"product_insights":{"primary_products":[],"key_attributes":[],"customer_use_cases":[]},"collection_insights":[],"content_insights":[],"seo_opportunities":[]}. Provide 3-5 concise, selectable tone options and audience segments when the catalog provides enough evidence. Product attributes must describe products, not vendor names, store names, inventory state, or internal Shopify metadata. Keep every suggestion factual and grounded only in the provided store data. '.
             json_encode($snapshot);
     }
 }

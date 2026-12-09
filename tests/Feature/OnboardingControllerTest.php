@@ -11,6 +11,8 @@ use App\Models\ShopifyCollection;
 use App\Models\ShopifyStore;
 use App\Models\ShopifySyncLog;
 use App\Models\User;
+use App\Services\AI\AIProviderInterface;
+use App\Services\AI\StubAIProviderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -227,6 +229,43 @@ class OnboardingControllerTest extends TestCase
         $this->assertSame(['Weekend hikers'], $knowledge->audience_profile['segments']);
         $this->assertSame(['Hiking packs'], $knowledge->product_insights['primary_products']);
         $this->assertSame('Clear and adventurous', $store->fresh()->brand_tone);
+    }
+
+    public function test_content_onboarding_builds_selectable_store_profile_suggestions(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount();
+        $this->app->instance(AIProviderInterface::class, new StubAIProviderService);
+
+        Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'shopify_product_id' => 'gid://shopify/Product/55',
+            'title' => 'All-Mountain Snowboard',
+            'handle' => 'all-mountain-snowboard',
+            'product_type' => 'Snowboards',
+            'vendor' => 'Snowboard Vendor',
+            'tags' => ['all mountain', 'winter sports'],
+        ]);
+
+        $this->withHeader('User-Agent', 'Shopify Test Browser')
+            ->withSession($this->verifiedShopifySession($account->id))
+            ->actingAs($user)
+            ->post('/onboarding/profile-suggestions')
+            ->assertRedirect();
+
+        $knowledge = $store->fresh()->knowledgeBase;
+        $this->assertSame('completed', $knowledge->status, (string) $knowledge->error_message);
+        $this->assertSame('profile', $account->fresh()->settings['onboarding_v2']['step']);
+
+        $this->get('/onboarding?shop=acme.myshopify.com&host=test-host')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Onboarding/Index')
+                ->where('profileSuggestions.options.brand_voice', fn ($values) => count($values) >= 4)
+                ->where('profileSuggestions.options.audience', fn ($values) => count($values) >= 1)
+                ->where('profileSuggestions.options.primary_products', fn ($values) => collect($values)->contains('Snowboards'))
+                ->where('profileSuggestions.options.attributes', fn ($values) => ! collect($values)->contains('Snowboard Vendor'))
+            );
     }
 
     public function test_finishing_onboarding_records_completion(): void

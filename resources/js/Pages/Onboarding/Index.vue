@@ -24,20 +24,22 @@ const localStep = ref(props.checklist?.catalog_synced ? (props.wizard?.step ?? '
 const connecting = ref(false);
 const auditRunning = ref(false);
 const auditPhase = ref(0);
+const profileAnalysisRunning = ref(false);
 const tagDrafts = reactive({ primary_products: '', attributes: '', audience: '' });
 let syncPoll = null;
 let auditTimer = null;
 
 const savedProfile = props.wizard?.profile ?? {};
-const suggestions = props.profileSuggestions ?? {};
+const initialSuggestions = props.profileSuggestions ?? {};
+const suggestions = computed(() => props.profileSuggestions ?? {});
 const profileForm = useForm({
-    brand_name: savedProfile.brand_name ?? suggestions.brand_name ?? '',
-    country: savedProfile.country ?? suggestions.country ?? '',
-    language: savedProfile.language ?? suggestions.language ?? 'en',
-    brand_voice: savedProfile.brand_voice ?? suggestions.brand_voice ?? '',
-    primary_products: [...(savedProfile.primary_products ?? suggestions.primary_products ?? [])],
-    attributes: [...(savedProfile.attributes ?? suggestions.attributes ?? [])],
-    audience: [...(savedProfile.audience ?? suggestions.audience ?? [])],
+    brand_name: savedProfile.brand_name ?? initialSuggestions.brand_name ?? '',
+    country: savedProfile.country ?? initialSuggestions.country ?? '',
+    language: savedProfile.language ?? initialSuggestions.language ?? 'en',
+    brand_voice: savedProfile.brand_voice ?? initialSuggestions.brand_voice ?? '',
+    primary_products: [...(savedProfile.primary_products ?? initialSuggestions.primary_products ?? [])],
+    attributes: [...(savedProfile.attributes ?? initialSuggestions.attributes ?? [])],
+    audience: [...(savedProfile.audience ?? initialSuggestions.audience ?? [])],
 });
 
 const syncReady = computed(() => Boolean(props.checklist?.catalog_synced));
@@ -121,8 +123,12 @@ const runAudit = () => {
 const continueGoal = () => {
     if (!selectedGoal.value) return;
     if (selectedGoal.value === 'content') {
-        localStep.value = 'profile';
-        persist({ goal: 'content', step: 'profile' });
+        profileAnalysisRunning.value = true;
+        router.post('/onboarding/profile-suggestions', {}, {
+            preserveScroll: true,
+            onSuccess: () => { localStep.value = 'profile'; },
+            onFinish: () => { profileAnalysisRunning.value = false; },
+        });
         return;
     }
 
@@ -139,11 +145,26 @@ const addTag = (field) => {
     tagDrafts[field] = '';
 };
 const removeTag = (field, index) => profileForm[field].splice(index, 1);
+const addSuggestion = (field, value) => {
+    if (!value || profileForm[field].includes(value)) return;
+    const limits = { primary_products: 6, attributes: 8, audience: 6 };
+    if (profileForm[field].length < limits[field]) profileForm[field].push(value);
+};
+const availableSuggestions = (field) => (suggestions.value.options?.[field] ?? [])
+    .filter((value) => !profileForm[field].includes(value));
 const handleTagKey = (field, event) => {
     if (event.key === 'Enter' || event.key === ',') {
         event.preventDefault();
         addTag(field);
     }
+};
+
+const refreshProfileSuggestions = () => {
+    profileAnalysisRunning.value = true;
+    router.post('/onboarding/profile-suggestions', { force: true }, {
+        preserveScroll: true,
+        onFinish: () => { profileAnalysisRunning.value = false; },
+    });
 };
 
 const saveProfile = () => {
@@ -348,18 +369,35 @@ onBeforeUnmount(() => {
             <section v-else-if="activeStep === 'profile'" class="w-full max-w-5xl">
                 <div class="text-center"><span class="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-xs font-bold text-cyan-700 shadow-sm"><BookOpenText class="size-4" />Store intelligence</span><h1 class="mt-5 text-4xl font-black tracking-[-.045em]">Make sure we understand your business.</h1><p class="mx-auto mt-3 max-w-2xl text-slate-600">Confirm these details once. We’ll use them to keep future content accurate.</p></div>
                 <form class="mt-9 rounded-[2rem] border border-white bg-white p-6 shadow-[0_30px_90px_-40px_rgba(30,41,59,.3)] sm:p-8" @submit.prevent="saveProfile">
+                    <div class="mb-6 flex flex-wrap items-center justify-between gap-3 rounded-2xl bg-gradient-to-r from-indigo-50 via-violet-50 to-cyan-50 p-4">
+                        <div><p class="text-sm font-bold text-slate-900">Suggestions prepared from your Shopify store</p><p class="mt-1 text-xs text-slate-600">Selected values are editable. Tap any suggestion below to add it.</p></div>
+                        <button type="button" class="inline-flex items-center gap-2 rounded-xl border border-indigo-200 bg-white px-4 py-2.5 text-sm font-bold text-indigo-700 shadow-sm transition hover:border-indigo-300 hover:bg-indigo-50" :disabled="profileAnalysisRunning" @click="refreshProfileSuggestions"><Sparkles class="size-4" />Refresh suggestions</button>
+                    </div>
+                    <p v-if="page.props.errors?.profile_suggestions" class="mb-5 rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-sm font-semibold text-rose-700">{{ page.props.errors.profile_suggestions }}</p>
                     <div class="grid gap-5 md:grid-cols-3">
                         <div><div class="mb-2 flex items-center justify-between"><label for="brand-name">Brand name</label><span class="text-[11px] font-bold text-indigo-600">{{ suggestions.sources?.brand_name }}</span></div><input id="brand-name" v-model="profileForm.brand_name" required /></div>
                         <div><div class="mb-2 flex items-center justify-between"><label for="country">Primary market</label><span class="text-[11px] font-bold text-indigo-600">{{ suggestions.sources?.country }}</span></div><input id="country" v-model="profileForm.country" placeholder="e.g. United States" /></div>
                         <div><div class="mb-2 flex items-center justify-between"><label for="language">Content language</label><span class="text-[11px] font-bold text-indigo-600">{{ suggestions.sources?.language }}</span></div><input id="language" v-model="profileForm.language" placeholder="English" /></div>
                     </div>
-                    <div class="mt-5"><div class="mb-2 flex items-center justify-between"><label for="brand-voice">Brand voice</label><span class="text-[11px] font-bold text-violet-600">{{ suggestions.sources?.brand_voice }}</span></div><input id="brand-voice" v-model="profileForm.brand_voice" placeholder="e.g. Warm, expert and straightforward" /></div>
+                    <div class="mt-5">
+                        <div class="mb-2 flex items-center justify-between"><label for="brand-voice">Brand voice</label><span class="text-[11px] font-bold text-violet-600">{{ suggestions.sources?.brand_voice }}</span></div>
+                        <input id="brand-voice" v-model="profileForm.brand_voice" placeholder="e.g. Warm, expert and straightforward" />
+                        <div v-if="suggestions.options?.brand_voice?.length" class="mt-2 flex flex-wrap gap-2">
+                            <button v-for="option in suggestions.options.brand_voice" :key="option" type="button" class="rounded-full border px-3 py-1.5 text-xs font-bold transition" :class="profileForm.brand_voice === option ? 'border-violet-500 bg-violet-100 text-violet-800' : 'border-violet-200 bg-white text-violet-700 hover:border-violet-400 hover:bg-violet-50'" @click="profileForm.brand_voice = option">
+                                <Check v-if="profileForm.brand_voice === option" class="mr-1 inline size-3" />{{ option }}
+                            </button>
+                        </div>
+                    </div>
 
                     <div v-for="field in [{ key: 'primary_products', label: 'Primary products', source: suggestions.sources?.primary_products, icon: Tags }, { key: 'attributes', label: 'Important product attributes', source: suggestions.sources?.attributes, icon: Sparkles }, { key: 'audience', label: 'Target customers', source: suggestions.sources?.audience, icon: Target }]" :key="field.key" class="mt-5">
                         <div class="mb-2 flex items-center justify-between"><label :for="`tags-${field.key}`" class="flex items-center gap-2"><component :is="field.icon" class="size-4" />{{ field.label }}</label><span class="text-[11px] font-bold" :class="field.source === 'AI suggestion' ? 'text-violet-600' : 'text-indigo-600'">{{ field.source }}</span></div>
                         <div class="flex min-h-12 flex-wrap items-center gap-2 rounded-xl border border-slate-300 bg-white p-2 shadow-sm focus-within:border-indigo-500 focus-within:ring-2 focus-within:ring-indigo-100">
                             <span v-for="(tag, index) in profileForm[field.key]" :key="tag" class="inline-flex items-center gap-1 rounded-lg bg-indigo-50 px-2.5 py-1.5 text-sm font-semibold text-indigo-800">{{ tag }}<button type="button" class="rounded p-0.5 hover:bg-indigo-100" :aria-label="`Remove ${tag}`" @click="removeTag(field.key, index)"><X class="size-3.5" /></button></span>
                             <input :id="`tags-${field.key}`" v-model="tagDrafts[field.key]" class="!min-h-8 !min-w-40 flex-1 !border-0 !p-1 !shadow-none focus:!ring-0" placeholder="Type and press Enter" @keydown="handleTagKey(field.key, $event)" @blur="addTag(field.key)" />
+                        </div>
+                        <div v-if="availableSuggestions(field.key).length" class="mt-2 flex flex-wrap items-center gap-2">
+                            <span class="text-[11px] font-bold uppercase tracking-wide text-slate-400">Suggestions</span>
+                            <button v-for="option in availableSuggestions(field.key)" :key="option" type="button" class="inline-flex items-center gap-1 rounded-full border border-cyan-200 bg-cyan-50 px-3 py-1.5 text-xs font-bold text-cyan-800 transition hover:border-cyan-400 hover:bg-cyan-100" @click="addSuggestion(field.key, option)"><span class="text-base leading-none">+</span>{{ option }}</button>
                         </div>
                     </div>
                     <p class="mt-5 flex items-center gap-2 text-xs text-slate-500"><ShieldCheck class="size-4 text-emerald-600" />AI suggestions are never treated as facts until you confirm them.</p>
@@ -381,6 +419,15 @@ onBeforeUnmount(() => {
 
         <div v-if="auditRunning" class="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Checking your store">
             <div class="w-full max-w-lg rounded-[2rem] bg-white p-8 shadow-2xl"><div class="flex items-start gap-4"><span class="grid size-12 shrink-0 place-items-center rounded-2xl bg-indigo-600 text-white"><LoaderCircle class="size-6 animate-spin" /></span><div><p class="text-sm font-bold uppercase tracking-[.16em] text-indigo-600">Building your SEO snapshot</p><h2 class="mt-2 text-2xl font-black">{{ auditStages[auditPhase].title }}</h2><p class="mt-2 text-slate-600">{{ auditStages[auditPhase].note }}</p></div></div><div class="mt-7 h-2.5 overflow-hidden rounded-full bg-slate-100"><div class="h-full rounded-full bg-gradient-to-r from-indigo-500 via-violet-500 to-cyan-400 transition-all duration-700" :style="{ width: `${(auditPhase + 1) * 25}%` }"></div></div><div class="mt-5 grid grid-cols-4 gap-2"><span v-for="(_, index) in auditStages" :key="index" class="h-1.5 rounded-full" :class="index <= auditPhase ? 'bg-indigo-500' : 'bg-slate-200'"></span></div></div>
+        </div>
+        <div v-if="profileAnalysisRunning" class="fixed inset-0 z-50 grid place-items-center bg-slate-950/55 p-4 backdrop-blur-sm" role="dialog" aria-modal="true" aria-label="Analyzing your store profile">
+            <div class="w-full max-w-md rounded-[2rem] bg-white p-8 text-center shadow-2xl">
+                <span class="mx-auto grid size-16 place-items-center rounded-2xl bg-gradient-to-br from-violet-600 to-cyan-500 text-white shadow-xl shadow-violet-200"><Sparkles class="size-8 animate-pulse" /></span>
+                <p class="mt-6 text-sm font-bold uppercase tracking-[.16em] text-violet-600">Store intelligence</p>
+                <h2 class="mt-2 text-2xl font-black">Learning your brand and customers</h2>
+                <p class="mt-3 text-sm leading-6 text-slate-600">We’re analyzing your synced products, collections, and store content to prepare suggestions you can confirm.</p>
+                <div class="mt-6 h-2 overflow-hidden rounded-full bg-slate-100"><div class="h-full w-2/3 animate-pulse rounded-full bg-gradient-to-r from-violet-500 to-cyan-400"></div></div>
+            </div>
         </div>
     </main>
 </template>
