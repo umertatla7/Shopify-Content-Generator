@@ -354,7 +354,7 @@ onBeforeUnmount(stopProgress);
                             <div v-if="sources.length" class="max-h-72 divide-y divide-zinc-100 overflow-y-auto rounded-xl border border-zinc-200">
                                 <label v-for="source in sources" :key="source.url" class="flex cursor-pointer items-start gap-3 p-4 hover:bg-zinc-50">
                                     <input v-model="selectedSourceUrls" type="checkbox" :value="source.url" class="mt-1 size-4 rounded border-zinc-300 text-teal-700 focus:ring-teal-600" />
-                                    <div class="min-w-0 flex-1"><p class="truncate text-sm font-bold text-zinc-900">{{ source.title || source.domain }}</p><p class="mt-1 truncate text-xs text-zinc-500">{{ source.domain }}</p></div>
+                                    <div class="min-w-0 flex-1"><p class="truncate text-sm font-bold text-zinc-900">{{ source.title || source.site_name || source.domain }}</p><p class="mt-1 truncate text-xs font-semibold uppercase tracking-wide text-zinc-500">{{ source.site_name || source.domain }}<span v-if="source.site_name && source.domain"> · {{ source.domain }}</span></p></div>
                                     <a :href="source.url" target="_blank" rel="noopener" class="rounded-md p-1.5 text-zinc-400 hover:bg-white hover:text-teal-700" @click.stop><ExternalLink class="size-4" /></a>
                                 </label>
                             </div>

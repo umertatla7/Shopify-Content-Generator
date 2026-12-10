@@ -16,9 +16,12 @@ class SearchResearchService
 
     public function research(string $query, ?string $ownDomain = null): array
     {
-        $results = collect($this->search->organicResults($query, 10));
+        $results = collect($this->search->organicResults($query, 10))
+            ->map(fn (array $result): array => $this->normalizeResult($result))
+            ->filter(fn (array $result): bool => filled($result['url'] ?? null));
         $publicResults = $results
             ->reject(fn (array $result): bool => $ownDomain && $this->domain($result['url'] ?? '') === $this->domain($ownDomain))
+            ->reject(fn (array $result): bool => $this->isSearchEngineDomain($this->domain($result['url'] ?? '')))
             ->filter(fn (array $result): bool => $this->safePublicUrl($result['url'] ?? ''));
         $sources = $publicResults->take(6)
             ->map(function (array $result): array {
@@ -28,6 +31,7 @@ class SearchResearchService
                     'title' => $result['title'] ?? $page['title'],
                     'url' => $result['url'],
                     'domain' => $this->domain((string) $result['url']),
+                    'site_name' => $this->siteName($this->domain((string) $result['url'])),
                     'word_count' => $page['word_count'],
                     'headings' => $page['headings'],
                     'search_summary' => Str::limit((string) ($result['description'] ?? ''), 300),
@@ -44,6 +48,51 @@ class SearchResearchService
             'target_word_count' => $counts->isEmpty() ? null : (int) $counts->get((int) floor(($counts->count() - 1) / 2)),
             'rule' => 'Sources are used only for topic coverage, structure, and length benchmarks. Store facts remain the source of truth.',
         ];
+    }
+
+    private function normalizeResult(array $result): array
+    {
+        $url = trim((string) ($result['url'] ?? ''));
+        $domain = $this->domain($url);
+
+        if ($this->isSearchEngineDomain($domain)) {
+            parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
+            $destination = collect(['url', 'q', 'u', 'target'])
+                ->map(fn (string $key): string => urldecode(trim((string) ($query[$key] ?? ''))))
+                ->first(fn (string $candidate): bool => filter_var($candidate, FILTER_VALIDATE_URL) !== false);
+
+            if ($destination) {
+                $url = $destination;
+                $domain = $this->domain($url);
+            }
+        }
+
+        return [
+            ...$result,
+            'url' => $url,
+            'domain' => $domain ?: ($result['domain'] ?? null),
+        ];
+    }
+
+    private function isSearchEngineDomain(string $domain): bool
+    {
+        return $domain !== '' && (
+            $domain === 'google.com'
+            || str_ends_with($domain, '.google.com')
+            || preg_match('/^google\.[a-z.]+$/', $domain) === 1
+            || in_array($domain, ['bing.com', 'search.yahoo.com'], true)
+        );
+    }
+
+    private function siteName(string $domain): string
+    {
+        $parts = array_values(array_filter(explode('.', $domain)));
+        $compoundSuffixes = ['co.uk', 'com.au', 'co.nz', 'co.za', 'com.pk'];
+        $suffix = implode('.', array_slice($parts, -2));
+        $labelIndex = in_array($suffix, $compoundSuffixes, true) ? -3 : -2;
+        $label = $parts[count($parts) + $labelIndex] ?? ($parts[0] ?? $domain);
+
+        return Str::of($label)->replace(['-', '_'], ' ')->headline()->toString();
     }
 
     private function pageFacts(string $url): array

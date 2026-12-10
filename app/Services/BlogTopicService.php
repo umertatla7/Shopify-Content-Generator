@@ -79,7 +79,7 @@ class BlogTopicService
             $seenTopics = collect();
             $topics = collect($payload['topics'] ?? [])
                 ->filter(function (array $topic) use ($existingTopics, $seenTopics): bool {
-                    if ($this->isDuplicateTopic($topic, $existingTopics) || $this->isDuplicateTopic($topic, $seenTopics)) {
+                    if ($this->isDuplicateTopic($topic, $existingTopics, false) || $this->isDuplicateTopic($topic, $seenTopics, true)) {
                         return false;
                     }
 
@@ -246,7 +246,8 @@ class BlogTopicService
         }
 
         try {
-            $research = $this->research->research($seedKeyword, $store->shop_domain);
+            $searchQuery = $this->researchQuery($store, $seedKeyword, $options);
+            $research = $this->research->research($searchQuery, $store->shop_domain);
             $hasSources = count($research['sources'] ?? []) > 0;
             $emptyReason = (int) ($research['search_result_count'] ?? 0) > 0
                 ? 'DataForSEO returned results, but the server could not validate any public reference URLs.'
@@ -254,6 +255,7 @@ class BlogTopicService
 
             return [
                 ...$research,
+                'seed_query' => $seedKeyword,
                 'status' => $hasSources ? 'completed' : 'empty',
                 'error' => $hasSources ? null : $emptyReason,
             ];
@@ -273,7 +275,29 @@ class BlogTopicService
         }
     }
 
-    private function isDuplicateTopic(array $candidate, Collection $existing): bool
+    private function researchQuery(ShopifyStore $store, string $seedKeyword, array $options): string
+    {
+        $explicitContext = collect([
+            $options['product_category'] ?? null,
+            ...($options['collection_titles'] ?? []),
+        ])->filter()->first(fn (string $context): bool => ! str_contains(mb_strtolower($seedKeyword), mb_strtolower($context)));
+        $productType = $store->products()
+            ->whereNotNull('product_type')
+            ->where('product_type', '!=', '')
+            ->selectRaw('product_type, COUNT(*) as product_count')
+            ->groupBy('product_type')
+            ->orderByDesc('product_count')
+            ->value('product_type');
+        $context = trim((string) ($explicitContext ?: $productType));
+
+        if ($context === '' || str_contains(mb_strtolower($seedKeyword), mb_strtolower($context))) {
+            return $seedKeyword;
+        }
+
+        return trim($seedKeyword.' '.$context);
+    }
+
+    private function isDuplicateTopic(array $candidate, Collection $existing, bool $strictKeywordMatch): bool
     {
         $candidateTitle = $this->topicTokens($candidate['title'] ?? '');
         $candidateKeyword = $this->topicFingerprint($candidate['primary_keyword'] ?? '');
@@ -282,10 +306,10 @@ class BlogTopicService
             return true;
         }
 
-        return $existing->contains(function ($topic) use ($candidateTitle, $candidateKeyword): bool {
+        return $existing->contains(function ($topic) use ($candidateTitle, $candidateKeyword, $strictKeywordMatch): bool {
             $existingKeyword = $this->topicFingerprint($topic->primary_keyword ?? '');
 
-            if ($candidateKeyword !== '' && $candidateKeyword === $existingKeyword) {
+            if ($strictKeywordMatch && $candidateKeyword !== '' && $candidateKeyword === $existingKeyword) {
                 return true;
             }
 
@@ -298,7 +322,7 @@ class BlogTopicService
 
             $overlap = array_intersect($candidateTitle, $existingTitle);
 
-            return count($overlap) / count($union) >= 0.62;
+            return count($overlap) / count($union) >= ($strictKeywordMatch ? 0.62 : 0.82);
         });
     }
 
