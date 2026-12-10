@@ -9,6 +9,7 @@ use App\Models\StoreAnalysis;
 use App\Models\User;
 use App\Services\AI\AIProviderService;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Throwable;
 
@@ -170,7 +171,7 @@ class BlogTopicService
             ->get(['title', 'primary_keyword', 'search_intent', 'product_category'])
             ->toArray();
 
-        return 'Act as an SEO blog strategist for this Shopify store. Every result must be a BLOG ARTICLE idea. Never propose creating or editing a product page, collection page, landing page, or category page. A label such as Collection support or Product support describes the article intent and internal-link destination only; the generated asset is still a blog post. Use the seed keyword when supplied and expand it into distinct, useful article angles grounded in the store catalog and audience. Return JSON {"topics":[{"title":"","primary_keyword":"","secondary_keywords":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving|Seasonal","intent_explanation":"","why_recommended":"","suggested_category":"","estimated_article_size":"1200-1500 words","suggested_outline":[],"related_products":[],"related_collections":[],"opportunity_score":80}]}. Return between 2 and the requested count, using only genuinely distinct search intents. Do not pad the response with weak variations. Each topic must be unique, specific, and tied to the selected collections/products. Do not create topics for unrelated product families. Do not repeat existing topic angles, titles, or primary keywords, including semantically similar phrasing. If selected collections are provided, every topic must clearly relate to those collections. '.
+        return 'Act as an SEO blog strategist for this Shopify store. Every result must be a BLOG ARTICLE idea. Never propose creating or editing a product page, collection page, landing page, or category page. A label such as Collection support or Product support describes the article intent and internal-link destination only; the generated asset is still a blog post. Use the seed keyword when supplied and expand it into distinct, useful article angles grounded in the store catalog and audience. Return JSON {"topics":[{"title":"","primary_keyword":"","secondary_keywords":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving|Seasonal","intent_explanation":"","why_recommended":"","suggested_category":"","estimated_article_size":"1200-1500 words","suggested_outline":[{"heading":"","bullet_points":["",""]}],"related_products":[],"related_collections":[],"opportunity_score":80}]}. Every outline must contain useful headings, and each heading must include 2-4 concise bullet points explaining what the section should cover. Return between 2 and the requested count, using only genuinely distinct search intents. Do not pad the response with weak variations. Each topic must be unique, specific, and tied to the selected collections/products. Do not create topics for unrelated product families. Do not repeat existing topic angles, titles, or primary keywords, including semantically similar phrasing. If selected collections are provided, every topic must clearly relate to those collections. '.
             json_encode([
                 'count' => $count,
                 'store' => $store->only(['name', 'shop_domain', 'country', 'currency', 'default_language', 'primary_locale', 'timezone', 'brand_tone']),
@@ -231,15 +232,44 @@ class BlogTopicService
     {
         $seedKeyword = trim((string) ($options['seed_keyword'] ?? ''));
 
-        if ($seedKeyword === '' || ! $this->research->configured()) {
+        if ($seedKeyword === '') {
             return null;
         }
 
+        if (! $this->research->configured()) {
+            return [
+                'query' => $seedKeyword,
+                'sources' => [],
+                'status' => 'unavailable',
+                'error' => 'DataForSEO credentials are not configured.',
+            ];
+        }
+
         try {
-            return $this->research->research($seedKeyword, $store->shop_domain);
-        } catch (Throwable) {
-            // Topic generation remains available if the external search provider is temporarily unavailable.
-            return null;
+            $research = $this->research->research($seedKeyword, $store->shop_domain);
+            $hasSources = count($research['sources'] ?? []) > 0;
+            $emptyReason = (int) ($research['search_result_count'] ?? 0) > 0
+                ? 'DataForSEO returned results, but the server could not validate any public reference URLs.'
+                : 'DataForSEO returned no organic reference pages for this keyword.';
+
+            return [
+                ...$research,
+                'status' => $hasSources ? 'completed' : 'empty',
+                'error' => $hasSources ? null : $emptyReason,
+            ];
+        } catch (Throwable $exception) {
+            Log::warning('Blog topic search research failed', [
+                'shopify_store_id' => $store->id,
+                'keyword' => $seedKeyword,
+                'error' => $exception->getMessage(),
+            ]);
+
+            return [
+                'query' => $seedKeyword,
+                'sources' => [],
+                'status' => 'failed',
+                'error' => $exception->getMessage(),
+            ];
         }
     }
 

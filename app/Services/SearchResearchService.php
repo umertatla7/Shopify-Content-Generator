@@ -16,10 +16,11 @@ class SearchResearchService
 
     public function research(string $query, ?string $ownDomain = null): array
     {
-        $sources = collect($this->search->organicResults($query, 10))
+        $results = collect($this->search->organicResults($query, 10));
+        $publicResults = $results
             ->reject(fn (array $result): bool => $ownDomain && $this->domain($result['url'] ?? '') === $this->domain($ownDomain))
-            ->filter(fn (array $result): bool => $this->safePublicUrl($result['url'] ?? ''))
-            ->take(6)
+            ->filter(fn (array $result): bool => $this->safePublicUrl($result['url'] ?? ''));
+        $sources = $publicResults->take(6)
             ->map(function (array $result): array {
                 $page = $this->pageFacts((string) $result['url']);
 
@@ -38,6 +39,8 @@ class SearchResearchService
         return [
             'query' => $query,
             'sources' => $sources->all(),
+            'search_result_count' => $results->count(),
+            'validated_source_count' => $publicResults->count(),
             'target_word_count' => $counts->isEmpty() ? null : (int) $counts->get((int) floor(($counts->count() - 1) / 2)),
             'rule' => 'Sources are used only for topic coverage, structure, and length benchmarks. Store facts remain the source of truth.',
         ];
@@ -69,21 +72,33 @@ class SearchResearchService
     private function safePublicUrl(string $url): bool
     {
         $parts = parse_url($url);
-        if (! in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true) || blank($parts['host'] ?? null)) return false;
-        $host = strtolower((string) $parts['host']);
-        if ($host === 'localhost' || str_ends_with($host, '.local')) return false;
-        if (filter_var($host, FILTER_VALIDATE_IP)) return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
-        $addresses = gethostbynamel($host) ?: [];
-        if ($addresses === []) return false;
-        foreach ($addresses as $ip) {
-            if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) return false;
+        if (! in_array(strtolower((string) ($parts['scheme'] ?? '')), ['http', 'https'], true) || blank($parts['host'] ?? null)) {
+            return false;
         }
+        $host = strtolower((string) $parts['host']);
+        if ($host === 'localhost' || str_ends_with($host, '.local')) {
+            return false;
+        }
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
+        }
+        $addresses = gethostbynamel($host) ?: [];
+        if ($addresses === []) {
+            return false;
+        }
+        foreach ($addresses as $ip) {
+            if (! filter_var($ip, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE)) {
+                return false;
+            }
+        }
+
         return true;
     }
 
     private function domain(string $url): string
     {
         $host = parse_url(str_contains($url, '://') ? $url : 'https://'.$url, PHP_URL_HOST);
+
         return preg_replace('/^www\./', '', strtolower((string) $host));
     }
 }

@@ -17,6 +17,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Str;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
@@ -300,7 +301,7 @@ class BlogTopicController extends Controller
         return back()->with('status', 'Topic skipped.');
     }
 
-    public function generateBlog(Request $request, BlogTopic $topic): RedirectResponse
+    public function generateBlog(Request $request, BlogTopic $topic): RedirectResponse|JsonResponse
     {
         $this->authorize('approve', $topic);
         abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)['topics'], 403);
@@ -308,10 +309,21 @@ class BlogTopicController extends Controller
         $validated = $request->validate([
             'title' => ['sometimes', 'required', 'string', 'max:255'],
             'suggested_outline' => ['sometimes', 'array', 'min:1', 'max:20'],
-            'suggested_outline.*' => ['required', 'string', 'max:255'],
+            'meta_title' => ['sometimes', 'required', 'string', 'max:70'],
+            'meta_description' => ['sometimes', 'required', 'string', 'max:160'],
+            'slug' => ['sometimes', 'required', 'string', 'max:255', 'regex:/^[a-z0-9]+(?:-[a-z0-9]+)*$/'],
             'selected_source_urls' => ['sometimes', 'array', 'max:10'],
             'selected_source_urls.*' => ['url', 'max:2048'],
+            'generate_full_body' => ['sometimes', 'boolean'],
         ]);
+
+        $outline = $this->normalizeOutline($validated['suggested_outline'] ?? $topic->suggested_outline ?? []);
+
+        if (array_key_exists('suggested_outline', $validated) && $outline === []) {
+            return $request->expectsJson()
+                ? response()->json(['message' => 'Add at least one outline section with a heading.'], 422)
+                : back()->withErrors(['suggested_outline' => 'Add at least one outline section with a heading.']);
+        }
 
         if ($validated !== []) {
             $response = $topic->response ?? [];
@@ -322,9 +334,14 @@ class BlogTopicController extends Controller
 
             $topic->update(array_filter([
                 'title' => $validated['title'] ?? null,
-                'suggested_outline' => $validated['suggested_outline'] ?? null,
+                'suggested_outline' => array_key_exists('suggested_outline', $validated) ? $outline : null,
                 'response' => [
                     ...$response,
+                    'draft_metadata' => [
+                        'meta_title' => $validated['meta_title'] ?? data_get($response, 'draft_metadata.meta_title'),
+                        'meta_description' => $validated['meta_description'] ?? data_get($response, 'draft_metadata.meta_description'),
+                        'slug' => $validated['slug'] ?? data_get($response, 'draft_metadata.slug') ?? Str::slug($validated['title'] ?? $topic->title),
+                    ],
                     'selected_sources' => $availableSources
                         ->whereIn('url', $selectedUrls)
                         ->values()
@@ -344,18 +361,140 @@ class BlogTopicController extends Controller
         $existingBlog = $topic->blogs()->latest('id')->first();
 
         if ($existingBlog instanceof Blog) {
+            if ($request->expectsJson()) {
+                $metadata = data_get($topic->fresh()->response, 'draft_metadata', []);
+                $existingBlog->update(array_filter([
+                    'title' => $topic->title,
+                    'meta_title' => $metadata['meta_title'] ?? null,
+                    'meta_description' => $metadata['meta_description'] ?? null,
+                    'slug' => $metadata['slug'] ?? null,
+                ], fn ($value) => $value !== null));
+
+                if ($request->boolean('generate_full_body') && ! $existingBlog->hasPublishableBody()) {
+                    $existingBlog = app(BlogGenerationService::class)->generateBody($existingBlog, $request->user());
+                }
+
+                if ($existingBlog->generation_status === 'failed') {
+                    return response()->json(['message' => $existingBlog->failure_message ?: 'The article could not be generated.'], 422);
+                }
+
+                return response()->json(['article' => $this->articlePayload($existingBlog->refresh(), $request)]);
+            }
+
             return redirect()->route('blogs.edit', $existingBlog)->with('status', 'A blog draft already exists for this topic. We opened it for you.');
         }
 
         try {
             $blog = app(BlogGenerationService::class)->generateFromTopic($topic, $request->user());
+
+            if ($blog->generation_status === 'failed') {
+                throw new RuntimeException($blog->failure_message ?: 'The article brief could not be generated.');
+            }
+
+            if ($request->boolean('generate_full_body')) {
+                $blog = app(BlogGenerationService::class)->generateBody($blog, $request->user());
+
+                if ($blog->generation_status === 'failed') {
+                    throw new RuntimeException($blog->failure_message ?: 'The article body could not be generated.');
+                }
+            }
         } catch (Throwable $exception) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $exception->getMessage()], 422);
+            }
+
             return back()->withErrors([
                 'topics' => $exception->getMessage(),
             ]);
         }
 
+        if ($request->expectsJson()) {
+            return response()->json(['article' => $this->articlePayload($blog, $request)]);
+        }
+
         return redirect()->route('blogs.edit', $blog)->with('status', 'Blog draft generated. Continue with the blog body next.');
+    }
+
+    private function normalizeOutline(array $outline): array
+    {
+        return collect($outline)
+            ->map(function ($section): ?array {
+                if (is_string($section)) {
+                    $heading = trim($section);
+
+                    return $heading === '' ? null : ['heading' => $heading, 'bullet_points' => []];
+                }
+
+                if (! is_array($section)) {
+                    return null;
+                }
+
+                $heading = trim((string) ($section['heading'] ?? ''));
+
+                if ($heading === '') {
+                    return null;
+                }
+
+                return [
+                    'heading' => mb_substr($heading, 0, 255),
+                    'bullet_points' => collect($section['bullet_points'] ?? [])
+                        ->filter(fn ($point) => is_string($point) && trim($point) !== '')
+                        ->map(fn (string $point) => mb_substr(trim($point), 0, 500))
+                        ->take(8)
+                        ->values()
+                        ->all(),
+                ];
+            })
+            ->filter()
+            ->take(20)
+            ->values()
+            ->all();
+    }
+
+    private function articlePayload(Blog $blog, Request $request): array
+    {
+        $html = (string) $blog->body;
+        $plainText = trim(preg_replace('/\s+/u', ' ', strip_tags($html)) ?? '');
+        $wordCount = count(preg_split('/[^\p{L}\p{N}\'’-]+/u', $plainText, -1, PREG_SPLIT_NO_EMPTY) ?: []);
+        $pageOverview = [
+            ['label' => 'Clear article title', 'passed' => filled($blog->title)],
+            ['label' => 'Complete article body', 'passed' => $blog->hasPublishableBody()],
+            ['label' => 'Structured section headings', 'passed' => preg_match('/<h[2-4]\b/i', $html) === 1],
+            ['label' => 'Useful long-form depth', 'passed' => $wordCount >= 700],
+            ['label' => 'FAQ coverage', 'passed' => count((array) $blog->faq) > 0],
+            ['label' => 'Internal linking opportunities', 'passed' => count((array) $blog->internal_links) > 0],
+        ];
+        $technical = [
+            ['label' => 'Meta title added', 'passed' => filled($blog->meta_title) && mb_strlen($blog->meta_title) <= 70],
+            ['label' => 'Meta description added', 'passed' => filled($blog->meta_description) && mb_strlen($blog->meta_description) <= 160],
+            ['label' => 'Search-friendly URL slug', 'passed' => filled($blog->slug) && Str::slug($blog->slug) === $blog->slug],
+            ['label' => 'Primary keyword assigned', 'passed' => filled($blog->primary_keyword)],
+            ['label' => 'Readable content score', 'passed' => (int) $blog->readability_score >= 60],
+        ];
+
+        return [
+            'id' => $blog->id,
+            'title' => $blog->title,
+            'slug' => $blog->slug,
+            'meta_title' => $blog->meta_title,
+            'meta_description' => $blog->meta_description,
+            'body' => $blog->body,
+            'seo_score' => (int) ($blog->seo_score ?? 0),
+            'readability_score' => (int) ($blog->readability_score ?? 0),
+            'score' => (int) round(((int) ($blog->seo_score ?? 0) + (int) ($blog->readability_score ?? 0)) / 2),
+            'word_count' => $wordCount,
+            'page_overview' => [
+                'passed' => collect($pageOverview)->where('passed', true)->count(),
+                'total' => count($pageOverview),
+                'checks' => $pageOverview,
+            ],
+            'technical' => [
+                'passed' => collect($technical)->where('passed', true)->count(),
+                'total' => count($technical),
+                'checks' => $technical,
+            ],
+            'edit_url' => app(ShopifyContext::class)->decorate(route('blogs.edit', $blog), $request),
+        ];
     }
 
     public function generateSelectedBlogs(Request $request): RedirectResponse

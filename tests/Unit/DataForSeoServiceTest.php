@@ -18,7 +18,7 @@ class DataForSeoServiceTest extends TestCase
         ]]);
         Http::fake(['https://api.dataforseo.test/*' => Http::response([
             'status_code' => 20000,
-            'tasks' => [['result' => [['items' => [
+            'tasks' => [['status_code' => 20000, 'status_message' => 'Ok.', 'result' => [['items' => [
                 ['type' => 'paid', 'domain' => 'ad.example', 'url' => 'https://ad.example'],
                 ['type' => 'organic', 'rank_group' => 1, 'domain' => 'shop.example', 'title' => 'Result', 'url' => 'https://shop.example/product', 'description' => 'Useful result'],
             ]]]]],
@@ -37,6 +37,28 @@ class DataForSeoServiceTest extends TestCase
         config(['services.dataforseo.login' => null, 'services.dataforseo.password' => null]);
 
         $this->expectExceptionMessage('Search research is not configured yet');
+        (new DataForSeoService(new SystemSettingService))->organicResults('query');
+    }
+
+    public function test_it_surfaces_a_failed_serp_task_instead_of_returning_an_empty_list(): void
+    {
+        config(['services.dataforseo' => [
+            'base_url' => 'https://api.dataforseo.test',
+            'login' => 'login',
+            'password' => 'password',
+        ]]);
+        Http::fake(['https://api.dataforseo.test/*' => Http::response([
+            'status_code' => 20000,
+            'status_message' => 'Ok.',
+            'tasks' => [[
+                'status_code' => 40501,
+                'status_message' => 'Invalid field: location_code',
+                'result' => null,
+            ]],
+        ])]);
+
+        $this->expectExceptionMessage('Invalid field: location_code');
+
         (new DataForSeoService(new SystemSettingService))->organicResults('query');
     }
 }

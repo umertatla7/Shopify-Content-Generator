@@ -27,12 +27,16 @@ class BlogGenerationService
         $this->planLimits->ensureWithinLimit($topic->account_id, 'blogs');
         $prompt = $this->prompt($topic);
 
+        $confirmedMetadata = data_get($topic->response, 'draft_metadata', []);
         $blog = Blog::query()->create([
             'account_id' => $topic->account_id,
             'shopify_store_id' => $topic->shopify_store_id,
             'blog_topic_id' => $topic->id,
             'generated_by' => $user?->id,
             'title' => $topic->title,
+            'meta_title' => $confirmedMetadata['meta_title'] ?? null,
+            'meta_description' => $confirmedMetadata['meta_description'] ?? null,
+            'slug' => $confirmedMetadata['slug'] ?? Str::slug($topic->title),
             'primary_keyword' => $topic->primary_keyword,
             'secondary_keywords' => $topic->secondary_keywords,
             'status' => Blog::STATUS_DRAFT,
@@ -63,11 +67,11 @@ class BlogGenerationService
             $scores = $this->seo->score($payload);
 
             $blog->update([
-                'title' => $payload['title'] ?? $topic->title,
+                'title' => $topic->title,
                 'seo_title' => $payload['seo_title'] ?? null,
-                'meta_title' => $payload['meta_title'] ?? null,
-                'meta_description' => $payload['meta_description'] ?? null,
-                'slug' => $payload['slug'] ?? Str::slug($payload['title'] ?? $topic->title),
+                'meta_title' => $confirmedMetadata['meta_title'] ?? $payload['meta_title'] ?? null,
+                'meta_description' => $confirmedMetadata['meta_description'] ?? $payload['meta_description'] ?? null,
+                'slug' => $confirmedMetadata['slug'] ?? $payload['slug'] ?? Str::slug($payload['title'] ?? $topic->title),
                 'excerpt' => $payload['excerpt'] ?? null,
                 'body' => null,
                 'faq' => $payload['faq'] ?? [],
@@ -319,6 +323,7 @@ class BlogGenerationService
                 ] : null,
                 'topic' => $topic->only(['title', 'primary_keyword', 'secondary_keywords', 'search_intent', 'estimated_article_size', 'suggested_outline', 'target_region', 'target_language', 'tone', 'seo_focus']),
                 'selected_research_sources' => data_get($topic->response, 'selected_sources', []),
+                'confirmed_metadata' => data_get($topic->response, 'draft_metadata', []),
                 'products' => $this->productContext($store, 12),
                 'collections' => $this->collectionContext($store, 8),
             ]);

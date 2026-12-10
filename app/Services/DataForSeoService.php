@@ -70,6 +70,12 @@ class DataForSeoService
             throw new RuntimeException($response->json('status_message') ?: 'Search provider request failed.');
         }
 
+        $taskStatus = (int) $response->json('tasks.0.status_code');
+
+        if ($taskStatus !== 20000) {
+            throw new RuntimeException($response->json('tasks.0.status_message') ?: 'The DataForSEO search task failed.');
+        }
+
         return $response->json();
     }
 

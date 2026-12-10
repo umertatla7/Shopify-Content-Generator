@@ -205,7 +205,11 @@ class BlogTopicControllerTest extends TestCase
         $this->assertSame($user->id, $topic->approved_by);
         $this->assertNotNull($topic->approved_at);
         $this->assertSame('Updated article title', $topic->title);
-        $this->assertSame(['Introduction', 'Buying guide', 'FAQ'], $topic->suggested_outline);
+        $this->assertSame([
+            ['heading' => 'Introduction', 'bullet_points' => []],
+            ['heading' => 'Buying guide', 'bullet_points' => []],
+            ['heading' => 'FAQ', 'bullet_points' => []],
+        ], $topic->suggested_outline);
         $this->assertSame([
             ['title' => 'Reference two', 'url' => 'https://example.com/two'],
         ], data_get($topic->response, 'selected_sources'));
@@ -215,6 +219,109 @@ class BlogTopicControllerTest extends TestCase
             'blog_topic_id' => $topic->id,
             'status' => Blog::STATUS_DRAFT,
         ]);
+    }
+
+    public function test_generate_blog_json_writes_the_full_body_and_returns_quality_checks(): void
+    {
+        $user = User::factory()->create();
+        $account = Account::query()->create([
+            'owner_id' => $user->id,
+            'name' => 'Acme',
+            'slug' => 'acme',
+            'plan_key' => 'free',
+            'settings' => ['onboarding_v2' => ['completed_at' => now()->toIso8601String()]],
+        ]);
+        $role = Role::query()->create(['name' => 'customer_admin', 'label' => 'Customer Admin']);
+        AccountUser::query()->create([
+            'account_id' => $account->id,
+            'user_id' => $user->id,
+            'role_id' => $role->id,
+            'status' => 'active',
+            'accepted_at' => now(),
+            'permissions' => ['topics.manage'],
+        ]);
+        $user->forceFill(['current_account_id' => $account->id])->save();
+        $store = ShopifyStore::query()->create([
+            'account_id' => $account->id,
+            'connected_by' => $user->id,
+            'name' => 'Acme Store',
+            'shop_domain' => 'acme.myshopify.com',
+            'shop_url' => 'https://acme.myshopify.com',
+            'status' => 'connected',
+        ]);
+        Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'shopify_product_id' => 'gid://shopify/Product/999',
+            'title' => 'Synced product',
+            'status' => 'active',
+        ]);
+        $topic = BlogTopic::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'Snowboard care guide',
+            'primary_keyword' => 'snowboard care',
+            'status' => 'waiting',
+            'response' => ['research' => ['sources' => []]],
+        ]);
+
+        $this->mock(BlogGenerationService::class, function ($mock) use ($topic, $user, $account, $store): void {
+            $mock->shouldReceive('generateFromTopic')
+                ->once()
+                ->withArgs(fn (BlogTopic $passedTopic, User $passedUser): bool => $passedTopic->is($topic) && $passedUser->is($user))
+                ->andReturnUsing(fn () => Blog::query()->create([
+                    'account_id' => $account->id,
+                    'shopify_store_id' => $store->id,
+                    'blog_topic_id' => $topic->id,
+                    'generated_by' => $user->id,
+                    'title' => $topic->fresh()->title,
+                    'meta_title' => data_get($topic->fresh()->response, 'draft_metadata.meta_title'),
+                    'meta_description' => data_get($topic->fresh()->response, 'draft_metadata.meta_description'),
+                    'slug' => data_get($topic->fresh()->response, 'draft_metadata.slug'),
+                    'primary_keyword' => $topic->primary_keyword,
+                    'status' => Blog::STATUS_DRAFT,
+                    'generation_status' => 'completed',
+                ]));
+            $mock->shouldReceive('generateBody')
+                ->once()
+                ->andReturnUsing(function (Blog $blog): Blog {
+                    $blog->update([
+                        'body' => '<h1>Snowboard Care Guide</h1><h2>Clean your board</h2><p>'.str_repeat('Useful care guidance. ', 100).'</p>',
+                        'faq' => [['question' => 'How often?', 'answer' => 'After use.']],
+                        'internal_links' => [['url' => '/collections/snowboards']],
+                        'seo_score' => 86,
+                        'readability_score' => 78,
+                        'status' => Blog::STATUS_NEEDS_REVIEW,
+                        'generation_status' => 'completed',
+                    ]);
+
+                    return $blog->refresh();
+                });
+        });
+
+        $response = $this->actingAs($user)->postJson("/topics/{$topic->id}/generate-blog", [
+            'title' => 'Snowboard Care Guide',
+            'suggested_outline' => [[
+                'heading' => 'Clean your board',
+                'bullet_points' => ['Remove dirt after each trip', 'Dry the edges before storage'],
+            ]],
+            'meta_title' => 'Snowboard Care Guide for Better Board Life',
+            'meta_description' => 'Learn how to clean, dry, wax, and store your snowboard so it lasts longer and stays ready for every winter trip.',
+            'slug' => 'snowboard-care-guide',
+            'selected_source_urls' => [],
+            'generate_full_body' => true,
+        ]);
+
+        $response->assertOk()
+            ->assertJsonPath('article.title', 'Snowboard Care Guide')
+            ->assertJsonPath('article.slug', 'snowboard-care-guide')
+            ->assertJsonPath('article.seo_score', 86)
+            ->assertJsonPath('article.readability_score', 78)
+            ->assertJsonPath('article.page_overview.total', 6)
+            ->assertJsonPath('article.technical.total', 5);
+        $this->assertSame([
+            ['heading' => 'Clean your board', 'bullet_points' => ['Remove dirt after each trip', 'Dry the edges before storage']],
+        ], $topic->fresh()->suggested_outline);
     }
 
     public function test_generate_blog_reopens_existing_blog_for_topic_instead_of_creating_duplicate(): void
