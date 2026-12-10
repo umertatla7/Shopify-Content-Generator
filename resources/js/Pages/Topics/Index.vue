@@ -1,9 +1,9 @@
 <script setup>
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import InfoHint from '@/Components/InfoHint.vue';
-import { Check, ChevronDown, Coins, FilePlus2, Filter, LoaderCircle, RefreshCw, Search, Sparkles, Target, X } from 'lucide-vue-next';
+import { Check, Coins, FilePlus2, Filter, LoaderCircle, RefreshCw, Search, Sparkles, Target, X } from 'lucide-vue-next';
 
 const props = defineProps({
     stores: Array,
@@ -16,72 +16,6 @@ const props = defineProps({
     rejectedTopics: Object,
     keywordSuggestions: Array,
 });
-
-const regionOptions = {
-    'United States': {
-        California: ['Los Angeles', 'San Francisco', 'San Diego'],
-        Florida: ['Miami', 'Orlando', 'Tampa'],
-        NewYork: ['New York City', 'Buffalo', 'Rochester'],
-        Texas: ['Houston', 'Dallas', 'Austin'],
-    },
-    Pakistan: {
-        Punjab: ['Lahore', 'Faisalabad', 'Rawalpindi'],
-        Sindh: ['Karachi', 'Hyderabad', 'Sukkur'],
-        Islamabad: ['Islamabad'],
-        KPK: ['Peshawar', 'Abbottabad'],
-    },
-    Canada: {
-        Ontario: ['Toronto', 'Ottawa', 'Mississauga'],
-        Quebec: ['Montreal', 'Quebec City'],
-        BritishColumbia: ['Vancouver', 'Victoria'],
-    },
-    'United Kingdom': {
-        England: ['London', 'Manchester', 'Birmingham'],
-        Scotland: ['Edinburgh', 'Glasgow'],
-        Wales: ['Cardiff', 'Swansea'],
-    },
-    Australia: {
-        NSW: ['Sydney', 'Newcastle'],
-        Victoria: ['Melbourne', 'Geelong'],
-        Queensland: ['Brisbane', 'Gold Coast'],
-    },
-    UAE: {
-        Dubai: ['Dubai'],
-        AbuDhabi: ['Abu Dhabi'],
-        Sharjah: ['Sharjah'],
-    },
-    India: {
-        Maharashtra: ['Mumbai', 'Pune'],
-        Delhi: ['New Delhi'],
-        Karnataka: ['Bengaluru', 'Mysuru'],
-    },
-};
-
-const toneOptions = [
-    'Luxury',
-    'Professional',
-    'Friendly',
-    'Educational',
-    'Conversational',
-    'Persuasive',
-    'Premium',
-    'Minimal',
-];
-
-const intentOptions = [
-    { value: 'informational', label: 'Informational' },
-    { value: 'commercial', label: 'Commercial' },
-    { value: 'transactional', label: 'Transactional' },
-    { value: 'navigational', label: 'Navigational' },
-    { value: 'comparison', label: 'Comparison' },
-    { value: 'buying_guide', label: 'Buying Guide' },
-    { value: 'how_to', label: 'How-to' },
-    { value: 'problem_solution', label: 'Problem/Solution' },
-    { value: 'local_seo', label: 'Local SEO' },
-    { value: 'seasonal', label: 'Seasonal' },
-    { value: 'faq_answer_engine', label: 'FAQ / Answer Engine' },
-    { value: 'product_education', label: 'Product Education' },
-];
 
 const countryCodeMap = {
     US: 'United States',
@@ -98,8 +32,15 @@ const selectedStoreId = computed(() => props.stores[0]?.id ?? '');
 const selectedTopics = ref([]);
 const topicFilter = ref('waiting');
 const showGenerateForm = ref(true);
-const showAdvanced = ref(false);
 const suggestionOffset = ref(0);
+const researchStage = ref(0);
+let researchTimer = null;
+const researchSteps = [
+    { title: 'Understand your store', detail: 'Reading catalog, collections, brand voice, and target customer data.' },
+    { title: 'Research the keyword', detail: 'Analyzing DataForSEO search results, related terms, and ranking pages.' },
+    { title: 'Group search intent', detail: 'Separating useful blog angles by the customer intent they support.' },
+    { title: 'Prioritize opportunities', detail: 'Scoring relevance and selecting the strongest non-duplicate blog ideas.' },
+];
 const form = useForm({
     store_id: selectedStoreId.value,
     seed_keyword: '',
@@ -112,7 +53,7 @@ const form = useForm({
     seo_focus: '',
     product_category: '',
     collection_ids: [],
-    intent: 'informational',
+    intent: null,
     timezone: '',
 });
 const draftForm = useForm({
@@ -121,9 +62,6 @@ const draftForm = useForm({
 
 const normalizeCountry = (country) => countryCodeMap[String(country || '').toUpperCase()] || country || '';
 const selectedStore = computed(() => props.stores.find((store) => String(store.id) === String(form.store_id)));
-const states = computed(() => Object.keys(regionOptions[form.target_country] ?? {}));
-const cities = computed(() => regionOptions[form.target_country]?.[form.target_state] ?? []);
-const storeCollections = computed(() => props.collections.filter((collection) => String(collection.shopify_store_id) === String(form.store_id)));
 const generationCreditCost = computed(() => Math.max(1, Number(form.count || 1)) * props.topicCreditCost);
 const hasEnoughCredits = computed(() => generationCreditCost.value <= props.credits.balance);
 const recommendedTopicLimit = computed(() => {
@@ -177,35 +115,6 @@ const changeSuggestions = () => {
 };
 
 const blogIntent = (topic) => topic.response?.blog_intent || topic.response?.suggested_category || topic.search_intent || 'Blog article';
-const generationStep = computed(() => {
-    if (!form.processing) return null;
-    if (!form.seed_keyword) return 'Reading your store knowledge';
-    return `Researching “${form.seed_keyword}” and prioritizing blog angles`;
-});
-
-const generationStatus = computed(() => {
-    if (form.processing) return 'running';
-    return props.latestGeneration?.status ?? null;
-});
-
-const generationProgress = computed(() => {
-    if (form.processing) return 65;
-    if (generationStatus.value === 'completed') return 100;
-    if (generationStatus.value === 'failed') return 100;
-    if (generationStatus.value === 'running') return 65;
-
-    return 0;
-});
-
-watch(() => form.target_country, () => {
-    form.target_state = '';
-    form.target_city = '';
-});
-
-watch(() => form.target_state, () => {
-    form.target_city = '';
-});
-
 watch(() => form.store_id, () => {
     form.collection_ids = [];
     const store = selectedStore.value;
@@ -219,7 +128,19 @@ watch(() => form.store_id, () => {
 
 const generate = () => {
     if (!form.store_id) return;
-    form.post(appUrl(`/stores/${form.store_id}/topics`), {
+    const action = selectedStore.value?.topic_generation_url;
+    if (!action) {
+        form.setError('topics', 'The research action is unavailable. Refresh the app and try again.');
+        return;
+    }
+
+    researchStage.value = 0;
+    clearInterval(researchTimer);
+    researchTimer = window.setInterval(() => {
+        researchStage.value = Math.min(researchSteps.length - 1, researchStage.value + 1);
+    }, 3500);
+
+    form.post(action, {
         preserveScroll: true,
         onSuccess: () => {
             showGenerateForm.value = false;
@@ -228,8 +149,14 @@ const generate = () => {
         onError: () => {
             showGenerateForm.value = true;
         },
+        onFinish: () => {
+            clearInterval(researchTimer);
+            researchTimer = null;
+        },
     });
 };
+
+onBeforeUnmount(() => clearInterval(researchTimer));
 
 const approve = (topic, generateBlog = false) => router.post(appUrl(`/topics/${topic.id}/approve`), { generate_blog: generateBlog }, { preserveScroll: true });
 const reject = (topic) => router.post(appUrl(`/topics/${topic.id}/reject`), {}, {
@@ -317,114 +244,35 @@ const openExistingBlog = (topic) => {
                         <div class="flex items-center gap-3 rounded-xl bg-violet-50 p-4"><Sparkles class="size-5 text-violet-700" /><div><p class="text-xs font-semibold uppercase text-violet-700">Asset type</p><p class="font-bold text-zinc-900">Blog articles only</p></div></div>
                     </div>
 
-                    <button type="button" class="flex items-center gap-2 text-sm font-bold text-zinc-700" @click="showAdvanced = !showAdvanced"><ChevronDown class="size-4 transition" :class="{ 'rotate-180': showAdvanced }" /> Fine-tune research</button>
-
-                    <div v-show="showAdvanced" class="grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 lg:grid-cols-4">
-                        <div class="lg:col-span-2">
-                            <label>Store</label>
-                            <select v-model="form.store_id">
-                                <option value="" disabled>Select store</option>
-                                <option v-for="store in props.stores" :key="store.id" :value="store.id">{{ store.name }}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label>Topics</label>
-                            <input v-model="form.count" type="number" min="1" max="25" />
-                            <p class="mt-1 text-xs" :class="exceedsRecommendedTopicLimit ? 'font-semibold text-rose-700' : 'text-zinc-500'">
-                                Recommended max for this store data: {{ recommendedTopicLimit }} topics.
-                            </p>
-                        </div>
-                        <div>
-                            <label>Intent</label>
-                            <select v-model="form.intent">
-                                <option v-for="intent in intentOptions" :key="intent.value" :value="intent.value">{{ intent.label }}</option>
-                            </select>
-                        </div>
-                    </div>
-
-                    <div v-show="showAdvanced" class="grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 lg:grid-cols-5">
-                        <div>
-                            <label>Country</label>
-                            <select v-model="form.target_country">
-                                <option value="">Any country</option>
-                                <option v-for="country in Object.keys(regionOptions)" :key="country" :value="country">{{ country }}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label>State/province</label>
-                            <select v-model="form.target_state" :disabled="!states.length">
-                                <option value="">Any state</option>
-                                <option v-for="state in states" :key="state" :value="state">{{ state }}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label>City</label>
-                            <select v-model="form.target_city" :disabled="!cities.length">
-                                <option value="">Any city</option>
-                                <option v-for="city in cities" :key="city" :value="city">{{ city }}</option>
-                            </select>
-                        </div>
-                        <div>
-                            <label>Language</label>
-                            <input v-model="form.target_language" />
-                        </div>
-                        <div>
-                            <label>Timezone</label>
-                            <input v-model="form.timezone" />
-                        </div>
-                    </div>
-
-                    <div v-show="showAdvanced" class="grid gap-4 rounded-xl border border-zinc-200 bg-zinc-50 p-4 lg:grid-cols-3">
-                        <div>
-                            <label>Blog tone</label>
-                            <select v-model="form.tone" multiple class="min-h-36">
-                                <option v-for="tone in toneOptions" :key="tone" :value="tone">{{ tone }}</option>
-                            </select>
-                            <p class="mt-1 text-xs text-zinc-500">Hold Command/Ctrl to select multiple tones.</p>
-                        </div>
-                        <div>
-                            <label>Collections</label>
-                            <select v-model="form.collection_ids" multiple class="min-h-36">
-                                <option v-for="collection in storeCollections" :key="collection.id" :value="collection.id">{{ collection.title }}</option>
-                            </select>
-                            <p class="mt-1 text-xs text-zinc-500">Select one or more synced Shopify collections.</p>
-                        </div>
-                        <div class="space-y-4">
-                            <div>
-                                <label>SEO focus</label>
-                                <input v-model="form.seo_focus" />
-                            </div>
-                            <div>
-                                <label>Product category/focus</label>
-                                <input v-model="form.product_category" placeholder="Optional manual focus" />
-                            </div>
-                        </div>
-                    </div>
-
                     <div class="grid gap-4 lg:grid-cols-[1fr_320px]">
-                        <div v-if="form.processing || generationStatus" class="rounded-md border border-zinc-200 bg-zinc-50 p-3">
-                            <div class="mb-2 flex items-center justify-between gap-3 text-sm">
-                                <div class="flex items-center gap-2 font-semibold text-zinc-800">
-                                    <LoaderCircle v-if="form.processing || generationStatus === 'running'" class="size-4 animate-spin text-teal-700" />
-                                    <Sparkles v-else class="size-4 text-teal-700" />
-                                    <span>{{ generationStep || (form.processing ? 'Researching blog opportunities' : `Latest research: ${generationStatus}`) }}</span>
+                        <div v-if="form.processing" class="overflow-hidden rounded-xl border border-teal-200 bg-gradient-to-br from-white to-teal-50 p-5">
+                            <div class="mb-5 flex items-start justify-between gap-4">
+                                <div>
+                                    <p class="text-xs font-black uppercase tracking-[0.16em] text-teal-700">Research in progress</p>
+                                    <h3 class="mt-1 text-base font-black text-zinc-950">Building opportunities for “{{ form.seed_keyword }}”</h3>
                                 </div>
-                                <span class="text-xs font-semibold text-zinc-600">{{ generationProgress }}%</span>
+                                <LoaderCircle class="size-6 shrink-0 animate-spin text-teal-700" />
                             </div>
-                            <div class="h-2 overflow-hidden rounded-full bg-zinc-200">
-                                <div
-                                    class="h-full rounded-full transition-all"
-                                    :class="generationStatus === 'failed' ? 'bg-rose-600' : 'bg-teal-700'"
-                                    :style="{ width: `${generationProgress}%` }"
-                                />
+                            <div class="space-y-4">
+                                <div v-for="(step, index) in researchSteps" :key="step.title" class="flex gap-3">
+                                    <div class="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full border text-xs font-black" :class="index < researchStage ? 'border-teal-700 bg-teal-700 text-white' : index === researchStage ? 'border-teal-600 bg-white text-teal-700 ring-4 ring-teal-100' : 'border-zinc-300 bg-white text-zinc-400'">
+                                        <Check v-if="index < researchStage" class="size-3.5" />
+                                        <LoaderCircle v-else-if="index === researchStage" class="size-3.5 animate-spin" />
+                                        <span v-else>{{ index + 1 }}</span>
+                                    </div>
+                                    <div>
+                                        <p class="text-sm font-bold" :class="index <= researchStage ? 'text-zinc-950' : 'text-zinc-400'">{{ step.title }}</p>
+                                        <p class="mt-0.5 text-xs leading-5" :class="index <= researchStage ? 'text-zinc-600' : 'text-zinc-400'">{{ step.detail }}</p>
+                                    </div>
+                                </div>
                             </div>
-                            <p v-if="props.latestGeneration?.error_message" class="mt-2 text-xs text-rose-700">{{ props.latestGeneration.error_message }}</p>
                         </div>
-                        <div class="rounded-md border border-zinc-200 bg-zinc-50 p-3 text-sm" :class="{ 'lg:col-start-2': !(form.processing || generationStatus) }">
+                        <div class="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm" :class="{ 'lg:col-start-2': !form.processing }">
                             <div class="flex justify-between gap-3"><span class="text-zinc-500">Credits remaining</span><span class="font-semibold text-zinc-950">{{ props.credits.balance.toLocaleString() }}</span></div>
                             <div class="mt-1 flex justify-between gap-3"><span class="text-zinc-500">This generation</span><span class="font-semibold text-zinc-950">{{ generationCreditCost }} credits</span></div>
                             <p v-if="!hasEnoughCredits" class="mt-2 text-xs font-semibold text-rose-700">Not enough credits for this topic batch.</p>
                             <p v-if="exceedsRecommendedTopicLimit" class="mt-2 text-xs font-semibold text-rose-700">Lower the topic count or select/sync more product data to avoid repeated or weak ideas.</p>
+                            <p v-if="props.latestGeneration?.status === 'failed' && props.latestGeneration?.error_message" class="mt-2 text-xs font-semibold text-rose-700">Last research failed: {{ props.latestGeneration.error_message }}</p>
                         </div>
                     </div>
 

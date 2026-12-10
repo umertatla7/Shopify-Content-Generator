@@ -12,6 +12,7 @@ use App\Services\BlogTopicService;
 use App\Services\CreditService;
 use App\Services\PlanLimitService;
 use App\Support\PlanFeatureGate;
+use App\Support\ShopifyContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
@@ -37,12 +38,17 @@ class BlogTopicController extends Controller
         }
 
         $credits = app(CreditService::class);
+        $shopifyContext = app(ShopifyContext::class);
 
         return Inertia::render('Topics/Index', [
             'stores' => ShopifyStore::query()
                 ->forAccount($accountId)
                 ->withCount(['products', 'collections', 'blogs'])
-                ->get(['id', 'name', 'country', 'default_language', 'primary_locale', 'timezone']),
+                ->get(['id', 'name', 'country', 'default_language', 'primary_locale', 'timezone'])
+                ->map(fn (ShopifyStore $store) => [
+                    ...$store->toArray(),
+                    'topic_generation_url' => $shopifyContext->decorate(route('topics.generate', $store), $request),
+                ]),
             'credits' => $credits->summary($request->user()->currentAccount),
             'topicCreditCost' => CreditService::TOPIC_CREDITS,
             'keywordSuggestions' => $this->keywordSuggestions($accountId),
