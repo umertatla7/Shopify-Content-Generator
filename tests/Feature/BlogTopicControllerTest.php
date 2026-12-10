@@ -4,6 +4,7 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\AccountUser;
+use App\Models\AIGeneration;
 use App\Models\Blog;
 use App\Models\BlogTopic;
 use App\Models\Product;
@@ -57,6 +58,41 @@ class BlogTopicControllerTest extends TestCase
             'status' => 'active',
         ]);
 
+        $oldGeneration = AIGeneration::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'type' => 'topic_generation',
+            'status' => 'completed',
+            'started_at' => now()->subMinute(),
+            'completed_at' => now()->subMinute(),
+            'created_at' => now()->subMinute(),
+            'updated_at' => now()->subMinute(),
+        ]);
+        $latestGeneration = AIGeneration::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'type' => 'topic_generation',
+            'status' => 'completed',
+            'started_at' => now(),
+            'completed_at' => now(),
+            'created_at' => now(),
+            'updated_at' => now(),
+        ]);
+        BlogTopic::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'ai_generation_id' => $oldGeneration->id,
+            'title' => 'Old mixed topic',
+            'status' => 'generated',
+        ]);
+        BlogTopic::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'ai_generation_id' => $latestGeneration->id,
+            'title' => 'Current focused topic',
+            'status' => 'generated',
+        ]);
+
         $host = base64_encode('admin.shopify.com/store/acme');
         $response = $this->withSession(['shopify_context' => [
             'shop' => 'acme.myshopify.com',
@@ -66,6 +102,8 @@ class BlogTopicControllerTest extends TestCase
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Topics/Index')
+            ->has('activeTopics', 1)
+            ->where('activeTopics.0.title', 'Current focused topic')
             ->where('stores.0.topic_generation_url', fn (string $url): bool => str_contains($url, "/stores/{$store->id}/topics")
                 && str_contains($url, 'shop=acme.myshopify.com')
                 && str_contains($url, 'host=')
@@ -113,6 +151,14 @@ class BlogTopicControllerTest extends TestCase
             'shopify_store_id' => $store->id,
             'title' => 'Best engagement ring styles for first-time buyers',
             'status' => 'waiting',
+            'response' => [
+                'research' => [
+                    'sources' => [
+                        ['title' => 'Reference one', 'url' => 'https://example.com/one'],
+                        ['title' => 'Reference two', 'url' => 'https://example.com/two'],
+                    ],
+                ],
+            ],
         ]);
 
         Product::query()->create([
@@ -144,7 +190,11 @@ class BlogTopicControllerTest extends TestCase
                 });
         });
 
-        $response = $this->actingAs($user)->post("/topics/{$topic->id}/generate-blog");
+        $response = $this->actingAs($user)->post("/topics/{$topic->id}/generate-blog", [
+            'title' => 'Updated article title',
+            'suggested_outline' => ['Introduction', 'Buying guide', 'FAQ'],
+            'selected_source_urls' => ['https://example.com/two', 'https://untrusted.example/ignored'],
+        ]);
 
         $response->assertRedirect("/blogs/{$blog->id}/edit");
         $response->assertSessionHas('status', 'Blog draft generated. Continue with the blog body next.');
@@ -154,6 +204,11 @@ class BlogTopicControllerTest extends TestCase
         $this->assertSame('approved', $topic->status);
         $this->assertSame($user->id, $topic->approved_by);
         $this->assertNotNull($topic->approved_at);
+        $this->assertSame('Updated article title', $topic->title);
+        $this->assertSame(['Introduction', 'Buying guide', 'FAQ'], $topic->suggested_outline);
+        $this->assertSame([
+            ['title' => 'Reference two', 'url' => 'https://example.com/two'],
+        ], data_get($topic->response, 'selected_sources'));
         $this->assertDatabaseHas('blogs', [
             'account_id' => $account->id,
             'shopify_store_id' => $store->id,

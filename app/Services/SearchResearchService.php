@@ -19,7 +19,7 @@ class SearchResearchService
         $sources = collect($this->search->organicResults($query, 10))
             ->reject(fn (array $result): bool => $ownDomain && $this->domain($result['url'] ?? '') === $this->domain($ownDomain))
             ->filter(fn (array $result): bool => $this->safePublicUrl($result['url'] ?? ''))
-            ->take(3)
+            ->take(6)
             ->map(function (array $result): array {
                 $page = $this->pageFacts((string) $result['url']);
 

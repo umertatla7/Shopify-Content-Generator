@@ -70,17 +70,22 @@ class BlogTopicService
                 'completed_at' => now(),
             ]);
 
-            $existingFingerprints = $this->existingTopicFingerprints($store);
-            $seenFingerprints = [];
+            $existingTopics = BlogTopic::query()
+                ->where('shopify_store_id', $store->id)
+                ->latest()
+                ->limit(100)
+                ->get(['title', 'primary_keyword']);
+            $seenTopics = collect();
             $topics = collect($payload['topics'] ?? [])
-                ->filter(function (array $topic) use ($existingFingerprints, &$seenFingerprints): bool {
-                    $fingerprint = $this->topicFingerprint($topic['title'] ?? $topic['primary_keyword'] ?? '');
-
-                    if ($fingerprint === '' || in_array($fingerprint, $seenFingerprints, true) || in_array($fingerprint, $existingFingerprints, true)) {
+                ->filter(function (array $topic) use ($existingTopics, $seenTopics): bool {
+                    if ($this->isDuplicateTopic($topic, $existingTopics) || $this->isDuplicateTopic($topic, $seenTopics)) {
                         return false;
                     }
 
-                    $seenFingerprints[] = $fingerprint;
+                    $seenTopics->push((object) [
+                        'title' => $topic['title'] ?? '',
+                        'primary_keyword' => $topic['primary_keyword'] ?? '',
+                    ]);
 
                     return true;
                 })
@@ -165,7 +170,7 @@ class BlogTopicService
             ->get(['title', 'primary_keyword', 'search_intent', 'product_category'])
             ->toArray();
 
-        return 'Act as an SEO blog strategist for this Shopify store. Every result must be a BLOG ARTICLE idea. Never propose creating or editing a product page, collection page, landing page, or category page. A label such as Collection support or Product support describes the article intent and internal-link destination only; the generated asset is still a blog post. Use the seed keyword when supplied and expand it into distinct, useful article angles grounded in the store catalog and audience. Return JSON {"topics":[{"title":"","primary_keyword":"","secondary_keywords":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving|Seasonal","intent_explanation":"","why_recommended":"","suggested_category":"","estimated_article_size":"1200-1500 words","suggested_outline":[],"related_products":[],"related_collections":[],"opportunity_score":80}]}. Each topic must be unique, specific, and tied to the selected collections/products. Do not create topics for unrelated product families. Do not repeat existing topic angles, titles, or primary keywords. If selected collections are provided, every topic must clearly relate to those collections. '.
+        return 'Act as an SEO blog strategist for this Shopify store. Every result must be a BLOG ARTICLE idea. Never propose creating or editing a product page, collection page, landing page, or category page. A label such as Collection support or Product support describes the article intent and internal-link destination only; the generated asset is still a blog post. Use the seed keyword when supplied and expand it into distinct, useful article angles grounded in the store catalog and audience. Return JSON {"topics":[{"title":"","primary_keyword":"","secondary_keywords":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving|Seasonal","intent_explanation":"","why_recommended":"","suggested_category":"","estimated_article_size":"1200-1500 words","suggested_outline":[],"related_products":[],"related_collections":[],"opportunity_score":80}]}. Return between 2 and the requested count, using only genuinely distinct search intents. Do not pad the response with weak variations. Each topic must be unique, specific, and tied to the selected collections/products. Do not create topics for unrelated product families. Do not repeat existing topic angles, titles, or primary keywords, including semantically similar phrasing. If selected collections are provided, every topic must clearly relate to those collections. '.
             json_encode([
                 'count' => $count,
                 'store' => $store->only(['name', 'shop_domain', 'country', 'currency', 'default_language', 'primary_locale', 'timezone', 'brand_tone']),
@@ -238,19 +243,38 @@ class BlogTopicService
         }
     }
 
-    private function existingTopicFingerprints(ShopifyStore $store): array
+    private function isDuplicateTopic(array $candidate, Collection $existing): bool
     {
-        return BlogTopic::query()
-            ->where('shopify_store_id', $store->id)
-            ->latest()
-            ->limit(100)
-            ->get(['title', 'primary_keyword'])
-            ->flatMap(fn (BlogTopic $topic): array => [$topic->title, $topic->primary_keyword])
-            ->map(fn (?string $value): string => $this->topicFingerprint($value))
-            ->filter()
-            ->unique()
-            ->values()
-            ->all();
+        $candidateTitle = $this->topicTokens($candidate['title'] ?? '');
+        $candidateKeyword = $this->topicFingerprint($candidate['primary_keyword'] ?? '');
+
+        if ($candidateTitle === []) {
+            return true;
+        }
+
+        return $existing->contains(function ($topic) use ($candidateTitle, $candidateKeyword): bool {
+            $existingKeyword = $this->topicFingerprint($topic->primary_keyword ?? '');
+
+            if ($candidateKeyword !== '' && $candidateKeyword === $existingKeyword) {
+                return true;
+            }
+
+            $existingTitle = $this->topicTokens($topic->title ?? '');
+            $union = array_unique([...$candidateTitle, ...$existingTitle]);
+
+            if ($union === []) {
+                return false;
+            }
+
+            $overlap = array_intersect($candidateTitle, $existingTitle);
+
+            return count($overlap) / count($union) >= 0.62;
+        });
+    }
+
+    private function topicTokens(?string $value): array
+    {
+        return array_values(array_filter(explode(' ', $this->topicFingerprint($value))));
     }
 
     private function topicFingerprint(?string $value): string

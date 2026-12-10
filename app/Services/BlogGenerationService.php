@@ -318,6 +318,7 @@ class BlogGenerationService
                     'seo_opportunities' => $store->knowledgeBase->seo_opportunities,
                 ] : null,
                 'topic' => $topic->only(['title', 'primary_keyword', 'secondary_keywords', 'search_intent', 'estimated_article_size', 'suggested_outline', 'target_region', 'target_language', 'tone', 'seo_focus']),
+                'selected_research_sources' => data_get($topic->response, 'selected_sources', []),
                 'products' => $this->productContext($store, 12),
                 'collections' => $this->collectionContext($store, 8),
             ]);

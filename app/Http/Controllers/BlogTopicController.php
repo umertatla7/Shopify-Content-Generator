@@ -42,6 +42,24 @@ class BlogTopicController extends Controller
         $planLimits = app(PlanLimitService::class);
         $shopifyContext = app(ShopifyContext::class);
 
+        $latestGeneration = AIGeneration::query()
+            ->forAccount($accountId)
+            ->where('type', 'topic_generation')
+            ->latest('id')
+            ->first(['id', 'shopify_store_id', 'status', 'metadata', 'error_message', 'started_at', 'completed_at']);
+
+        $activeTopics = BlogTopic::query()
+            ->with(['store:id,name', 'blogs:id,blog_topic_id,title,status'])
+            ->withCount('blogs')
+            ->forAccount($accountId)
+            ->when(
+                $latestGeneration,
+                fn ($query) => $query->where('ai_generation_id', $latestGeneration->id),
+                fn ($query) => $query->whereRaw('1 = 0'),
+            )
+            ->orderByDesc('opportunity_score')
+            ->get();
+
         return Inertia::render('Topics/Index', [
             'stores' => ShopifyStore::query()
                 ->forAccount($accountId)
@@ -59,35 +77,8 @@ class BlogTopicController extends Controller
                 ->forAccount($accountId)
                 ->orderBy('title')
                 ->get(['id', 'shopify_store_id', 'shopify_collection_id', 'title', 'handle', 'product_count']),
-            'latestGeneration' => AIGeneration::query()
-                ->forAccount($accountId)
-                ->where('type', 'topic_generation')
-                ->latest()
-                ->first(['id', 'shopify_store_id', 'status', 'metadata', 'error_message', 'started_at', 'completed_at']),
-            'topics' => BlogTopic::query()
-                ->with(['store:id,name', 'blogs:id,blog_topic_id,title,status'])
-                ->withCount('blogs')
-                ->forAccount($accountId)
-                ->whereNotIn('status', ['approved', 'rejected'])
-                ->latest()
-                ->paginate(20)
-                ->withQueryString(),
-            'approvedTopics' => BlogTopic::query()
-                ->with(['store:id,name', 'blogs:id,blog_topic_id,title,status'])
-                ->withCount('blogs')
-                ->forAccount($accountId)
-                ->where('status', 'approved')
-                ->latest()
-                ->paginate(10, ['*'], 'approved_page')
-                ->withQueryString(),
-            'rejectedTopics' => BlogTopic::query()
-                ->with(['store:id,name', 'blogs:id,blog_topic_id,title,status'])
-                ->withCount('blogs')
-                ->forAccount($accountId)
-                ->where('status', 'rejected')
-                ->latest()
-                ->paginate(10, ['*'], 'rejected_page')
-                ->withQueryString(),
+            'latestGeneration' => $latestGeneration,
+            'activeTopics' => $activeTopics,
         ]);
     }
 
@@ -159,10 +150,14 @@ class BlogTopicController extends Controller
         }
 
         try {
-            $topics->generate($store, $validated, $request->user());
+            $generatedTopics = $topics->generate($store, $validated, $request->user());
 
             if ($request->expectsJson()) {
-                return response()->json(['status' => 'completed']);
+                return response()->json([
+                    'status' => 'completed',
+                    'generation_id' => $generatedTopics->first()?->ai_generation_id,
+                    'topic_count' => $generatedTopics->count(),
+                ]);
             }
 
             return back()->with('status', 'Topic generation completed.');
@@ -309,6 +304,34 @@ class BlogTopicController extends Controller
     {
         $this->authorize('approve', $topic);
         abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)['topics'], 403);
+
+        $validated = $request->validate([
+            'title' => ['sometimes', 'required', 'string', 'max:255'],
+            'suggested_outline' => ['sometimes', 'array', 'min:1', 'max:20'],
+            'suggested_outline.*' => ['required', 'string', 'max:255'],
+            'selected_source_urls' => ['sometimes', 'array', 'max:10'],
+            'selected_source_urls.*' => ['url', 'max:2048'],
+        ]);
+
+        if ($validated !== []) {
+            $response = $topic->response ?? [];
+            $availableSources = collect(data_get($response, 'research.sources', []));
+            $selectedUrls = collect($validated['selected_source_urls'] ?? [])
+                ->intersect($availableSources->pluck('url'))
+                ->values();
+
+            $topic->update(array_filter([
+                'title' => $validated['title'] ?? null,
+                'suggested_outline' => $validated['suggested_outline'] ?? null,
+                'response' => [
+                    ...$response,
+                    'selected_sources' => $availableSources
+                        ->whereIn('url', $selectedUrls)
+                        ->values()
+                        ->all(),
+                ],
+            ], fn ($value) => $value !== null));
+        }
 
         if ($topic->status !== 'approved') {
             $topic->update([
