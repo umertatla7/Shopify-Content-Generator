@@ -13,10 +13,10 @@ use App\Services\CreditService;
 use App\Services\PlanLimitService;
 use App\Support\PlanFeatureGate;
 use App\Support\ShopifyContext;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
-use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
@@ -89,14 +89,8 @@ class BlogTopicController extends Controller
         ]);
     }
 
-    public function generate(Request $request, ShopifyStore $store, BlogTopicService $topics, CreditService $credits, PlanLimitService $planLimits): RedirectResponse
+    public function generate(Request $request, ShopifyStore $store, BlogTopicService $topics, CreditService $credits, PlanLimitService $planLimits): RedirectResponse|JsonResponse
     {
-        Log::info('Topic generation controller reached.', [
-            'store_id' => $store->id,
-            'user_id' => $request->user()?->id,
-            'seed_keyword' => $request->string('seed_keyword')->toString(),
-        ]);
-
         $this->authorize('create', BlogTopic::class);
         $this->authorize('view', $store);
         abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)['topics'], 403);
@@ -128,6 +122,12 @@ class BlogTopicController extends Controller
         $recommendedLimit = $this->recommendedTopicLimit($store, $selectedCollections);
 
         if ((int) $validated['count'] > $recommendedLimit) {
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => "This store data can support about {$recommendedLimit} unique topic ideas in one batch.",
+                ], 422);
+            }
+
             return back()->withErrors([
                 'count' => "This store data can support about {$recommendedLimit} unique topic ideas in one batch. Select more collections, sync more products, or lower the topic count.",
             ]);
@@ -149,14 +149,26 @@ class BlogTopicController extends Controller
             $planLimits->ensureWithinLimit($store->account, 'topics', (int) $validated['count']);
             $credits->ensure($store->account, $credits->topicGenerationCost((int) $validated['count']), 'topic generation');
         } catch (RuntimeException $exception) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $exception->getMessage()], 422);
+            }
+
             return back()->withErrors(['topics' => $exception->getMessage()]);
         }
 
         try {
             $topics->generate($store, $validated, $request->user());
 
+            if ($request->expectsJson()) {
+                return response()->json(['status' => 'completed']);
+            }
+
             return back()->with('status', 'Topic generation completed.');
         } catch (Throwable $exception) {
+            if ($request->expectsJson()) {
+                return response()->json(['message' => $exception->getMessage()], 422);
+            }
+
             return back()->withErrors([
                 'topics' => $exception->getMessage(),
             ]);

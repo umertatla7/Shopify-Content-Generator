@@ -34,6 +34,7 @@ const topicFilter = ref('waiting');
 const showGenerateForm = ref(true);
 const suggestionOffset = ref(0);
 const researchStage = ref(0);
+const isResearching = ref(false);
 let researchTimer = null;
 const researchSteps = [
     { title: 'Understand your store', detail: 'Reading catalog, collections, brand voice, and target customer data.' },
@@ -126,7 +127,7 @@ watch(() => form.store_id, () => {
     form.timezone = store.timezone || form.timezone || '';
 }, { immediate: true });
 
-const generate = () => {
+const generate = async () => {
     if (!form.store_id) return;
     const action = selectedStore.value?.topic_generation_url;
     if (!action) {
@@ -135,25 +136,33 @@ const generate = () => {
     }
 
     researchStage.value = 0;
+    isResearching.value = true;
+    form.clearErrors();
     clearInterval(researchTimer);
     researchTimer = window.setInterval(() => {
         researchStage.value = Math.min(researchSteps.length - 1, researchStage.value + 1);
     }, 3500);
 
-    form.post(action, {
-        preserveScroll: true,
-        onSuccess: () => {
-            showGenerateForm.value = false;
-            topicFilter.value = 'waiting';
-        },
-        onError: () => {
-            showGenerateForm.value = true;
-        },
-        onFinish: () => {
-            clearInterval(researchTimer);
-            researchTimer = null;
-        },
-    });
+    try {
+        await window.axios.post(action, form.data(), {
+            headers: { Accept: 'application/json' },
+        });
+        showGenerateForm.value = false;
+        topicFilter.value = 'waiting';
+        router.reload({
+            only: ['credits', 'latestGeneration', 'topics', 'approvedTopics', 'rejectedTopics'],
+            preserveScroll: true,
+        });
+    } catch (error) {
+        const errors = error.response?.data?.errors;
+        const message = errors ? Object.values(errors).flat()[0] : error.response?.data?.message;
+        form.setError('topics', message || 'Blog opportunity research failed. Please try again.');
+        showGenerateForm.value = true;
+    } finally {
+        isResearching.value = false;
+        clearInterval(researchTimer);
+        researchTimer = null;
+    }
 };
 
 onBeforeUnmount(() => clearInterval(researchTimer));
@@ -220,8 +229,8 @@ const openExistingBlog = (topic) => {
                                     <input v-model="form.seed_keyword" class="!h-14 !rounded-xl !border-white/20 !bg-white !pl-5 !pr-12 !text-base !font-semibold !text-zinc-950 shadow-lg placeholder:!font-normal" placeholder="e.g. used snowboards, organic skincare, running shoes" autofocus />
                                     <Sparkles class="absolute right-4 top-1/2 size-5 -translate-y-1/2 text-teal-600" />
                                 </div>
-                                <button class="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-[#ffcf5c] px-6 font-black text-[#173b39] shadow-lg transition hover:bg-[#ffda7c] disabled:opacity-50" :disabled="form.processing || !form.store_id || !form.seed_keyword.trim() || !hasEnoughCredits || exceedsRecommendedTopicLimit">
-                                    <LoaderCircle v-if="form.processing" class="size-5 animate-spin" /><Sparkles v-else class="size-5" /> Find blog opportunities
+                                <button class="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-[#ffcf5c] px-6 font-black text-[#173b39] shadow-lg transition hover:bg-[#ffda7c] disabled:opacity-50" :disabled="isResearching || !form.store_id || !form.seed_keyword.trim() || !hasEnoughCredits || exceedsRecommendedTopicLimit">
+                                    <LoaderCircle v-if="isResearching" class="size-5 animate-spin" /><Sparkles v-else class="size-5" /> Find blog opportunities
                                 </button>
                             </div>
                             <div v-if="props.keywordSuggestions?.length" class="mt-5 flex flex-wrap items-center gap-2">
@@ -245,7 +254,7 @@ const openExistingBlog = (topic) => {
                     </div>
 
                     <div class="grid gap-4 lg:grid-cols-[1fr_320px]">
-                        <div v-if="form.processing" class="overflow-hidden rounded-xl border border-teal-200 bg-gradient-to-br from-white to-teal-50 p-5">
+                        <div v-if="isResearching" class="overflow-hidden rounded-xl border border-teal-200 bg-gradient-to-br from-white to-teal-50 p-5">
                             <div class="mb-5 flex items-start justify-between gap-4">
                                 <div>
                                     <p class="text-xs font-black uppercase tracking-[0.16em] text-teal-700">Research in progress</p>
@@ -267,7 +276,7 @@ const openExistingBlog = (topic) => {
                                 </div>
                             </div>
                         </div>
-                        <div class="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm" :class="{ 'lg:col-start-2': !form.processing }">
+                        <div class="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm" :class="{ 'lg:col-start-2': !isResearching }">
                             <div class="flex justify-between gap-3"><span class="text-zinc-500">Credits remaining</span><span class="font-semibold text-zinc-950">{{ props.credits.balance.toLocaleString() }}</span></div>
                             <div class="mt-1 flex justify-between gap-3"><span class="text-zinc-500">This generation</span><span class="font-semibold text-zinc-950">{{ generationCreditCost }} credits</span></div>
                             <p v-if="!hasEnoughCredits" class="mt-2 text-xs font-semibold text-rose-700">Not enough credits for this topic batch.</p>

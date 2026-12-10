@@ -8,7 +8,6 @@ use App\Support\ShopifySessionToken;
 use Closure;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
-use Illuminate\Support\Facades\Log;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\Response;
 
@@ -27,19 +26,6 @@ class AuthenticateShopifySessionToken
 
         $bearer = (string) $request->bearerToken();
         $embedded = $this->hasEmbeddedContext($request);
-
-        if ($request->is('stores/*/topics')) {
-            Log::info('Topic generation request entered Shopify session middleware.', [
-                'method' => $request->method(),
-                'path' => $request->path(),
-                'has_bearer' => $bearer !== '',
-                'has_inertia' => $request->headers->has('X-Inertia'),
-                'embedded' => $embedded,
-                'shop' => $request->query('shop'),
-                'route_store' => $request->route('store'),
-                'session_user_id' => $request->user()?->id,
-            ]);
-        }
 
         if ($bearer === '') {
             if ($embedded && $this->requiresBearerToken($request)) {
