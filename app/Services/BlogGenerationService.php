@@ -338,7 +338,7 @@ class BlogGenerationService
             : ($blog->topic?->estimated_article_size ?? '1,000-1,500 words');
         $confirmedTone = $options['tone'] ?? $blog->topic?->tone ?? $store->brand_tone ?? 'Professional';
 
-        return 'Write the complete long-form body for this Shopify SEO blog. Return valid JSON only with keys: body, faq, internal_links, product_links, featured_image_idea, seo_score, readability_score. The body must be HTML with one H1, multiple H2/H3 sections, useful paragraphs, natural product/collection references, and enough depth to match the estimated article size. If the estimated article size says 1000 words, write at least about 1000 words. Match the confirmed blog tone exactly. Do not return a short placeholder, outline, or summary. '.
+        return 'Write the complete long-form body for this Shopify SEO blog. Return valid JSON only with keys: body, faq, internal_links, product_links, featured_image_idea, seo_score, readability_score. The body must be HTML with one H1, multiple H2/H3 sections, useful paragraphs, natural product/collection references, and enough depth to match the estimated article size. Follow each outline section word_count target closely while fully covering its bullet points. If the estimated article size says 1000 words, write at least about 1000 words. Match the confirmed blog tone exactly. Do not return a short placeholder, outline, or summary. '.
             json_encode([
                 'estimated_article_size' => $estimatedSize,
                 'confirmed_blog_tone' => $confirmedTone,

@@ -4,15 +4,42 @@ namespace App\Http\Controllers;
 
 use App\Jobs\PublishBlogJob;
 use App\Models\Blog;
+use App\Services\BlogGenerationService;
 use App\Services\BlogPublishingService;
+use App\Services\SEOScoringService;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 
 class BlogPublishController extends Controller
 {
-    public function publish(Request $request, Blog $blog, BlogPublishingService $publisher): RedirectResponse
-    {
+    public function publish(
+        Request $request,
+        Blog $blog,
+        BlogPublishingService $publisher,
+        BlogGenerationService $revisions,
+        SEOScoringService $seo,
+    ): RedirectResponse|JsonResponse {
         $this->authorize('publish', $blog);
+
+        if ($request->boolean('publish_from_studio')) {
+            $this->authorize('update', $blog);
+            $validated = $request->validate([
+                'title' => ['required', 'string', 'max:255'],
+                'body' => ['required', 'string'],
+                'meta_title' => ['required', 'string', 'max:255'],
+                'meta_description' => ['required', 'string', 'max:500'],
+                'slug' => ['required', 'string', 'max:255'],
+            ]);
+            $validated += $seo->score([...$blog->toArray(), ...$validated]);
+            $validated += [
+                'status' => Blog::STATUS_APPROVED,
+                'approved_by' => $request->user()->id,
+                'approved_at' => now(),
+            ];
+            $blog->update($validated);
+            $revisions->snapshot($blog->refresh(), $request->user(), 'Approved from AI Blog Studio');
+        }
 
         if (! $blog->canPublish()) {
             return back()->withErrors(['publish' => 'Approve the blog before publishing it to Shopify.']);
@@ -25,13 +52,29 @@ class BlogPublishController extends Controller
         if (! $this->shouldQueuePublishing()) {
             $this->extendExecutionLimit();
             $published = $publisher->publish($blog->loadMissing('store.credential'), $request->user());
-
-            return back()->with('status', $published->status === Blog::STATUS_PUBLISHED
+            $message = $published->status === Blog::STATUS_PUBLISHED
                 ? ($blog->shopify_article_id ? 'Blog updated on Shopify.' : 'Blog published to Shopify.')
-                : 'Publishing failed: '.$published->failure_message);
+                : 'Publishing failed: '.$published->failure_message;
+
+            if ($request->expectsJson()) {
+                return response()->json([
+                    'message' => $message,
+                    'status' => $published->status,
+                    'published_url' => $published->published_url,
+                ], $published->status === Blog::STATUS_PUBLISHED ? 200 : 422);
+            }
+
+            return back()->with('status', $message);
         }
 
         PublishBlogJob::dispatch($blog->id, $request->user()->id);
+
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => 'Publishing queued.',
+                'status' => Blog::STATUS_APPROVED,
+            ]);
+        }
 
         return back()->with('status', 'Publishing queued.');
     }
@@ -57,11 +100,13 @@ class BlogPublishController extends Controller
 
             if (! $blog->canPublish()) {
                 $skipped++;
+
                 continue;
             }
 
             if (! $blog->hasPublishableBody()) {
                 $blank++;
+
                 continue;
             }
 

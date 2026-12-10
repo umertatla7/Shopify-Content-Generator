@@ -8,9 +8,10 @@ use App\Models\ShopifyStore;
 use App\Services\BlogGenerationService;
 use App\Services\PlanLimitService;
 use App\Services\SEOScoringService;
-use App\Services\Shopify\ShopifySyncService;
 use App\Services\Shopify\ShopifyService;
+use App\Services\Shopify\ShopifySyncService;
 use App\Support\PlanFeatureGate;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
@@ -82,7 +83,7 @@ class BlogController extends Controller
         ]);
     }
 
-    public function update(Request $request, Blog $blog, BlogGenerationService $revisions, SEOScoringService $seo): RedirectResponse
+    public function update(Request $request, Blog $blog, BlogGenerationService $revisions, SEOScoringService $seo): RedirectResponse|JsonResponse
     {
         $this->authorize('update', $blog);
 
@@ -122,6 +123,13 @@ class BlogController extends Controller
         $blog->update($validated);
         $revisions->snapshot($blog->refresh(), $request->user(), 'Manual edit');
 
+        if ($request->expectsJson()) {
+            return response()->json([
+                'message' => 'Article changes saved.',
+                'blog' => $blog->fresh()->only(['id', 'title', 'body', 'meta_title', 'meta_description', 'slug', 'seo_score', 'readability_score', 'status']),
+            ]);
+        }
+
         return back()->with('status', 'Blog updated.');
     }
 
@@ -135,7 +143,7 @@ class BlogController extends Controller
 
         try {
             $article = $shopify->getArticle($blog->loadMissing('store.credential'));
-        } catch (\Throwable $exception) {
+        } catch (Throwable $exception) {
             return back()->withErrors(['sync' => $exception->getMessage()]);
         }
 

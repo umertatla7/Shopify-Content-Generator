@@ -59,7 +59,12 @@ class StubAIProviderService implements AIProviderInterface
                 'secondary_keywords' => ["ecommerce guide {$index}", "product tips {$index}"],
                 'search_intent' => $index % 2 === 0 ? 'commercial' : 'informational',
                 'estimated_article_size' => $index % 2 === 0 ? '1,500-1,800 words' : '1,000-1,300 words',
-                'suggested_outline' => ['Introduction', 'What to look for', 'Recommended products', 'FAQs'],
+                'suggested_outline' => [
+                    ['heading' => 'Introduction', 'word_count' => 140, 'bullet_points' => ['Answer the main search question directly.', 'Set expectations for the guide.']],
+                    ['heading' => 'What to look for', 'word_count' => 240, 'bullet_points' => ['Explain the most important buying criteria.', 'Show how readers can compare their options.']],
+                    ['heading' => 'Recommended products', 'word_count' => 260, 'bullet_points' => ['Connect recommendations to shopper needs.', 'Include relevant store products naturally.']],
+                    ['heading' => 'FAQs', 'word_count' => 180, 'bullet_points' => ['Answer common follow-up questions clearly.']],
+                ],
                 'related_products' => [],
                 'related_collections' => [],
                 'opportunity_score' => min(95, 65 + $index),

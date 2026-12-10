@@ -422,7 +422,7 @@ class BlogTopicController extends Controller
                 if (is_string($section)) {
                     $heading = trim($section);
 
-                    return $heading === '' ? null : ['heading' => $heading, 'bullet_points' => []];
+                    return $heading === '' ? null : ['heading' => $heading, 'word_count' => 120, 'bullet_points' => []];
                 }
 
                 if (! is_array($section)) {
@@ -437,6 +437,7 @@ class BlogTopicController extends Controller
 
                 return [
                     'heading' => mb_substr($heading, 0, 255),
+                    'word_count' => max(60, min(600, (int) ($section['word_count'] ?? max(120, count($section['bullet_points'] ?? []) * 60)))),
                     'bullet_points' => collect($section['bullet_points'] ?? [])
                         ->filter(fn ($point) => is_string($point) && trim($point) !== '')
                         ->map(fn (string $point) => mb_substr(trim($point), 0, 500))
@@ -471,6 +472,20 @@ class BlogTopicController extends Controller
             ['label' => 'Primary keyword assigned', 'passed' => filled($blog->primary_keyword)],
             ['label' => 'Readable content score', 'passed' => (int) $blog->readability_score >= 60],
         ];
+        $secondaryKeywords = collect((array) $blog->secondary_keywords)
+            ->filter(fn ($keyword) => is_string($keyword) && trim($keyword) !== '');
+        $lowerBody = mb_strtolower($plainText);
+        $semanticMatches = $secondaryKeywords
+            ->filter(fn (string $keyword): bool => str_contains($lowerBody, mb_strtolower($keyword)))
+            ->count();
+        $aiCoverage = [
+            ['label' => 'Answer-first introduction', 'passed' => $wordCount >= 100],
+            ['label' => 'Question-focused headings', 'passed' => preg_match('/<h[2-4][^>]*>\s*(what|why|how|when|where|which|can|is|are|should)\b/i', $html) === 1],
+            ['label' => 'FAQ answers for AI search', 'passed' => count((array) $blog->faq) > 0],
+            ['label' => 'Related semantic terms covered', 'passed' => $secondaryKeywords->isEmpty() || $semanticMatches >= min(2, $secondaryKeywords->count())],
+            ['label' => 'Store entities and links included', 'passed' => count((array) $blog->product_links) > 0 || count((array) $blog->internal_links) > 0],
+            ['label' => 'Scannable answer structure', 'passed' => preg_match_all('/<h[2-4]\b/i', $html) >= 3],
+        ];
 
         return [
             'id' => $blog->id,
@@ -493,7 +508,14 @@ class BlogTopicController extends Controller
                 'total' => count($technical),
                 'checks' => $technical,
             ],
+            'ai_coverage' => [
+                'passed' => collect($aiCoverage)->where('passed', true)->count(),
+                'total' => count($aiCoverage),
+                'checks' => $aiCoverage,
+            ],
             'edit_url' => app(ShopifyContext::class)->decorate(route('blogs.edit', $blog), $request),
+            'save_url' => app(ShopifyContext::class)->decorate(route('blogs.update', $blog), $request),
+            'publish_url' => app(ShopifyContext::class)->decorate(route('blogs.publish', $blog), $request),
         ];
     }
 

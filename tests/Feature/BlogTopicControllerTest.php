@@ -206,9 +206,9 @@ class BlogTopicControllerTest extends TestCase
         $this->assertNotNull($topic->approved_at);
         $this->assertSame('Updated article title', $topic->title);
         $this->assertSame([
-            ['heading' => 'Introduction', 'bullet_points' => []],
-            ['heading' => 'Buying guide', 'bullet_points' => []],
-            ['heading' => 'FAQ', 'bullet_points' => []],
+            ['heading' => 'Introduction', 'word_count' => 120, 'bullet_points' => []],
+            ['heading' => 'Buying guide', 'word_count' => 120, 'bullet_points' => []],
+            ['heading' => 'FAQ', 'word_count' => 120, 'bullet_points' => []],
         ], $topic->suggested_outline);
         $this->assertSame([
             ['title' => 'Reference two', 'url' => 'https://example.com/two'],
@@ -318,9 +318,10 @@ class BlogTopicControllerTest extends TestCase
             ->assertJsonPath('article.seo_score', 86)
             ->assertJsonPath('article.readability_score', 78)
             ->assertJsonPath('article.page_overview.total', 6)
-            ->assertJsonPath('article.technical.total', 5);
+            ->assertJsonPath('article.technical.total', 5)
+            ->assertJsonPath('article.ai_coverage.total', 6);
         $this->assertSame([
-            ['heading' => 'Clean your board', 'bullet_points' => ['Remove dirt after each trip', 'Dry the edges before storage']],
+            ['heading' => 'Clean your board', 'word_count' => 120, 'bullet_points' => ['Remove dirt after each trip', 'Dry the edges before storage']],
         ], $topic->fresh()->suggested_outline);
     }
 

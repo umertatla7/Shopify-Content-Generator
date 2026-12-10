@@ -2,7 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
-import { ArrowLeft, ArrowRight, Check, CheckCircle2, Circle, Coins, ExternalLink, FileText, Layers3, LoaderCircle, RefreshCw, Search, Sparkles } from 'lucide-vue-next';
+import { ArrowLeft, ArrowRight, Check, CheckCircle2, Circle, Coins, ExternalLink, FileText, Layers3, LoaderCircle, RefreshCw, Save, Search, Send, Sparkles } from 'lucide-vue-next';
 
 const props = defineProps({
     stores: Array,
@@ -29,6 +29,15 @@ const metaDescription = ref('');
 const articleSlug = ref('');
 const articleResult = ref(null);
 const isGeneratingArticle = ref(false);
+const editableTitle = ref('');
+const editableBody = ref('');
+const editableMetaTitle = ref('');
+const editableMetaDescription = ref('');
+const editableSlug = ref('');
+const isSavingArticle = ref(false);
+const isPublishingArticle = ref(false);
+const articleMessage = ref('');
+const articleError = ref('');
 const isResearching = ref(false);
 const researchStage = ref(0);
 const articleStage = ref(0);
@@ -81,8 +90,8 @@ const intentLabel = (topic) => topic.response?.blog_intent || topic.search_inten
 const isRecommended = (topic) => Number(topic.id) === Number(activeTopics.value[0]?.id);
 const slugify = (value) => String(value || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const normalizeOutline = (outline) => (outline ?? []).map((section) => {
-    if (typeof section === 'string') return { heading: section, bullet_points: [] };
-    return { heading: section?.heading || '', bullet_points: [...(section?.bullet_points ?? [])] };
+    if (typeof section === 'string') return { heading: section, word_count: 160, bullet_points: [] };
+    return { heading: section?.heading || '', word_count: Number(section?.word_count || 160), bullet_points: [...(section?.bullet_points ?? [])] };
 }).filter((section) => section.heading.trim());
 const researchIssue = computed(() => selectedTopic.value?.response?.research?.error || null);
 const scoreColor = computed(() => {
@@ -90,6 +99,7 @@ const scoreColor = computed(() => {
     return score >= 80 ? '#0f766e' : score >= 60 ? '#f59e0b' : '#dc2626';
 });
 const scoreDegrees = computed(() => Math.max(0, Math.min(100, Number(articleResult.value?.score || 0))) * 1.8);
+const outlineWordCount = computed(() => outlineSections.value.reduce((total, section) => total + Number(section.word_count || 0), 0));
 
 watch(selectedTopic, (topic) => {
     if (!topic) return;
@@ -162,7 +172,7 @@ const continueToOutline = () => {
     currentStep.value = 3;
     window.scrollTo({ top: 0, behavior: 'smooth' });
 };
-const addSection = () => outlineSections.value.push({ heading: 'New section', bullet_points: ['Add the key point this section should explain.'] });
+const addSection = () => outlineSections.value.push({ heading: 'New section', word_count: 160, bullet_points: ['Add the key point this section should explain.'] });
 const addBullet = (section) => section.bullet_points.push('New point');
 const generateArticle = async () => {
     if (!selectedTopic.value || !outlineTitle.value.trim() || !outlineSections.value.length) return;
@@ -176,6 +186,7 @@ const generateArticle = async () => {
             title: outlineTitle.value.trim(),
             suggested_outline: outlineSections.value.map((section) => ({
                 heading: section.heading.trim(),
+                word_count: Math.max(60, Math.min(600, Number(section.word_count || 160))),
                 bullet_points: section.bullet_points.map((point) => point.trim()).filter(Boolean),
             })).filter((section) => section.heading),
             meta_title: metaTitle.value.trim(),
@@ -185,6 +196,11 @@ const generateArticle = async () => {
             generate_full_body: true,
         }, { headers: { Accept: 'application/json' } });
         articleResult.value = response.data?.article || null;
+        editableTitle.value = articleResult.value?.title || '';
+        editableBody.value = articleResult.value?.body || '';
+        editableMetaTitle.value = articleResult.value?.meta_title || '';
+        editableMetaDescription.value = articleResult.value?.meta_description || '';
+        editableSlug.value = articleResult.value?.slug || '';
         articleStage.value = articleSteps.length;
     } catch (error) {
         const errors = error.response?.data?.errors;
@@ -194,6 +210,59 @@ const generateArticle = async () => {
     } finally {
         isGeneratingArticle.value = false;
         stopProgress();
+    }
+};
+
+const articlePayload = () => ({
+    title: editableTitle.value.trim(),
+    body: editableBody.value,
+    meta_title: editableMetaTitle.value.trim(),
+    meta_description: editableMetaDescription.value.trim(),
+    slug: slugify(editableSlug.value),
+});
+
+const saveArticle = async () => {
+    if (!articleResult.value) return;
+    isSavingArticle.value = true;
+    articleMessage.value = '';
+    articleError.value = '';
+    try {
+        const response = await window.axios.patch(articleResult.value.save_url, articlePayload(), { headers: { Accept: 'application/json' } });
+        const savedBlog = response.data?.blog || {};
+        articleResult.value = {
+            ...articleResult.value,
+            ...savedBlog,
+            score: Math.round((Number(savedBlog.seo_score ?? articleResult.value.seo_score) + Number(savedBlog.readability_score ?? articleResult.value.readability_score)) / 2),
+        };
+        articleMessage.value = response.data?.message || 'Article changes saved.';
+    } catch (error) {
+        articleError.value = error.response?.data?.message || 'The article could not be saved.';
+    } finally {
+        isSavingArticle.value = false;
+    }
+};
+
+const publishArticle = async () => {
+    if (!articleResult.value) return;
+    isPublishingArticle.value = true;
+    articleMessage.value = '';
+    articleError.value = '';
+    try {
+        const response = await window.axios.post(articleResult.value.publish_url, {
+            ...articlePayload(),
+            publish_from_studio: true,
+        }, { headers: { Accept: 'application/json' } });
+        articleMessage.value = response.data?.message || 'Article sent to Shopify.';
+        articleResult.value = {
+            ...articleResult.value,
+            status: response.data?.status || articleResult.value.status,
+            published_url: response.data?.published_url || articleResult.value.published_url,
+        };
+    } catch (error) {
+        const errors = error.response?.data?.errors;
+        articleError.value = errors ? Object.values(errors).flat()[0] : error.response?.data?.message || 'The article could not be published.';
+    } finally {
+        isPublishingArticle.value = false;
     }
 };
 
@@ -301,12 +370,13 @@ onBeforeUnmount(stopProgress);
                         <div><p class="text-xs font-black uppercase tracking-[0.18em] text-teal-700">Selected direction</p><h2 class="mt-1 text-2xl font-black text-zinc-950">Shape the article outline</h2><p class="mt-1 text-sm text-zinc-500">Make final changes before we prepare the article workspace.</p></div>
                         <div><label class="text-sm font-bold text-zinc-800">Blog title</label><input v-model="outlineTitle" class="mt-2 !h-12 !rounded-xl !border-zinc-300 !px-4 !font-semibold" /></div>
                         <div>
-                            <div class="mb-3 flex items-center justify-between"><label class="text-sm font-bold text-zinc-800">Article sections & key points</label><button type="button" class="text-sm font-bold text-teal-700" @click="addSection">+ Add section</button></div>
+                            <div class="mb-3 flex flex-wrap items-center justify-between gap-3"><div><label class="text-sm font-bold text-zinc-800">Article sections & key points</label><p class="mt-1 text-xs text-zinc-500">Planned article length: <strong>{{ outlineWordCount.toLocaleString() }} words</strong></p></div><button type="button" class="text-sm font-bold text-teal-700" @click="addSection">+ Add section</button></div>
                             <div class="space-y-3">
                                 <div v-for="(section, index) in outlineSections" :key="index" class="rounded-xl border border-zinc-200 bg-white p-4">
                                     <div class="flex items-center gap-3">
                                         <span class="flex size-7 shrink-0 items-center justify-center rounded-lg bg-zinc-100 text-xs font-black text-zinc-500">{{ index + 1 }}</span>
                                         <input v-model="section.heading" class="!h-9 min-w-0 flex-1 !border-0 !bg-transparent !px-1 !font-semibold !shadow-none focus:!ring-0" />
+                                        <label class="flex shrink-0 items-center gap-1 rounded-lg bg-teal-50 px-2 py-1 text-xs font-bold text-teal-800"><input v-model.number="section.word_count" type="number" min="60" max="600" step="10" class="!h-7 !w-16 !rounded-md !border-teal-200 !px-2 !text-right !text-xs" /> words</label>
                                         <button type="button" class="rounded-lg px-2 py-1 text-xs font-bold text-zinc-400 hover:bg-rose-50 hover:text-rose-700" @click="outlineSections.splice(index, 1)">Remove</button>
                                     </div>
                                     <div class="ml-10 mt-2 space-y-2">
@@ -345,14 +415,16 @@ onBeforeUnmount(stopProgress);
                     <section v-else-if="articleResult" class="grid gap-6 xl:grid-cols-[minmax(0,1fr)_280px]">
                         <article class="min-w-0">
                             <div class="border-b border-zinc-200 pb-6">
-                                <p class="text-xs font-black uppercase tracking-[0.18em] text-teal-700">Article complete</p>
-                                <h2 class="mt-2 text-3xl font-black tracking-tight text-zinc-950">{{ articleResult.title }}</h2>
-                                <p class="mt-2 text-sm font-medium text-teal-700">/blogs/{{ articleResult.slug }}</p>
+                                <div class="flex flex-wrap items-center justify-between gap-3"><p class="text-xs font-black uppercase tracking-[0.18em] text-teal-700">Article complete · click the content to edit</p><div class="flex gap-2"><button type="button" class="btn btn-secondary" :disabled="isSavingArticle || isPublishingArticle" @click="saveArticle"><LoaderCircle v-if="isSavingArticle" class="size-4 animate-spin" /><Save v-else class="size-4" /> Save changes</button><button type="button" class="btn btn-primary" :disabled="isSavingArticle || isPublishingArticle" @click="publishArticle"><LoaderCircle v-if="isPublishingArticle" class="size-4 animate-spin" /><Send v-else class="size-4" /> Publish to Shopify</button></div></div>
+                                <input v-model="editableTitle" class="mt-3 !h-auto w-full !border-0 !p-0 text-3xl font-black tracking-tight text-zinc-950 !shadow-none focus:!ring-0" aria-label="Article title" />
+                                <div class="mt-2 flex items-center text-sm font-medium text-teal-700"><span>/blogs/</span><input v-model="editableSlug" class="!h-8 min-w-0 flex-1 !border-0 !p-0 text-sm font-medium text-teal-700 !shadow-none focus:!ring-0" aria-label="Article slug" @blur="editableSlug = slugify(editableSlug)" /></div>
+                                <p v-if="articleMessage" class="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm font-semibold text-emerald-800">{{ articleMessage }} <a v-if="articleResult.published_url" :href="articleResult.published_url" target="_blank" rel="noopener" class="underline">View on Shopify</a></p>
+                                <p v-if="articleError" class="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm font-semibold text-rose-800">{{ articleError }}</p>
                             </div>
-                            <div class="article-preview py-7" v-html="articleResult.body"></div>
+                            <div class="article-preview my-7 min-h-80 rounded-xl border border-transparent px-3 py-2 transition hover:border-zinc-200 hover:bg-zinc-50 focus:border-teal-300 focus:bg-white focus:outline-none focus:ring-4 focus:ring-teal-50" contenteditable="true" role="textbox" aria-label="Article body" @input="editableBody = $event.currentTarget.innerHTML" v-html="editableBody"></div>
                             <div class="space-y-4 border-t border-zinc-200 pt-6">
-                                <div><p class="text-xs font-black uppercase tracking-wider text-zinc-500">Meta title</p><p class="mt-1 font-semibold text-zinc-950">{{ articleResult.meta_title }}</p></div>
-                                <div><p class="text-xs font-black uppercase tracking-wider text-zinc-500">Meta description</p><p class="mt-1 text-sm leading-6 text-zinc-700">{{ articleResult.meta_description }}</p></div>
+                                <div><div class="flex justify-between gap-3"><label class="text-xs font-black uppercase tracking-wider text-zinc-500">Meta title</label><span class="text-xs text-zinc-400">{{ editableMetaTitle.length }}/70</span></div><input v-model="editableMetaTitle" maxlength="70" class="mt-2 !h-11 !rounded-xl !border-zinc-300 !px-4 !font-semibold" /></div>
+                                <div><div class="flex justify-between gap-3"><label class="text-xs font-black uppercase tracking-wider text-zinc-500">Meta description</label><span class="text-xs text-zinc-400">{{ editableMetaDescription.length }}/160</span></div><textarea v-model="editableMetaDescription" maxlength="160" rows="3" class="mt-2 w-full rounded-xl border-zinc-300 px-4 py-3 text-sm leading-6"></textarea></div>
                                 <div class="pt-2"><a :href="articleResult.edit_url" class="btn btn-secondary">Open full editor <ExternalLink class="size-4" /></a></div>
                             </div>
                         </article>
@@ -367,7 +439,7 @@ onBeforeUnmount(stopProgress);
                                 </div>
                                 <div class="mt-5 grid grid-cols-2 gap-2 text-center text-xs"><div class="rounded-lg bg-teal-50 p-2"><strong class="block text-base text-teal-800">{{ articleResult.seo_score }}</strong><span class="text-teal-700">SEO</span></div><div class="rounded-lg bg-violet-50 p-2"><strong class="block text-base text-violet-800">{{ articleResult.readability_score }}</strong><span class="text-violet-700">Readability</span></div></div>
                             </div>
-                            <div v-for="group in [{ key: 'page_overview', title: 'Page overview' }, { key: 'technical', title: 'Technical' }]" :key="group.key" class="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
+                            <div v-for="group in [{ key: 'page_overview', title: 'Page overview' }, { key: 'technical', title: 'Technical' }, { key: 'ai_coverage', title: 'AI visibility coverage' }]" :key="group.key" class="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
                                 <div class="flex items-center justify-between gap-3"><h3 class="font-black text-zinc-950">{{ group.title }}</h3><span class="rounded-full bg-zinc-100 px-2.5 py-1 text-xs font-black text-zinc-700">{{ articleResult[group.key].passed }}/{{ articleResult[group.key].total }}</span></div>
                                 <div class="mt-4 space-y-2.5"><div v-for="check in articleResult[group.key].checks" :key="check.label" class="flex items-start gap-2 text-sm"><span class="mt-0.5 flex size-4 shrink-0 items-center justify-center rounded-full" :class="check.passed ? 'bg-teal-100 text-teal-700' : 'bg-zinc-100 text-zinc-400'"><Check class="size-3" /></span><span :class="check.passed ? 'text-zinc-700' : 'text-zinc-400'">{{ check.label }}</span></div></div>
                             </div>
