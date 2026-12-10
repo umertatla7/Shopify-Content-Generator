@@ -4,9 +4,11 @@ namespace App\Http\Controllers;
 
 use App\Models\Blog;
 use App\Models\BlogComment;
+use App\Models\Keyword;
 use App\Models\ShopifyStore;
 use App\Services\BlogGenerationService;
 use App\Services\PlanLimitService;
+use App\Services\SearchResearchService;
 use App\Services\SEOScoringService;
 use App\Services\Shopify\ShopifyService;
 use App\Services\Shopify\ShopifySyncService;
@@ -15,13 +17,14 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
 use Throwable;
 
 class BlogController extends Controller
 {
-    public function index(Request $request): Response|RedirectResponse
+    public function index(Request $request, SearchResearchService $research): Response|RedirectResponse
     {
         if ($request->user()->isPlatformAdmin()) {
             return redirect()->route('admin.blogs.index');
@@ -38,7 +41,7 @@ class BlogController extends Controller
         $filters = $request->only(['store', 'status', 'keyword', 'created_from', 'scheduled_from', 'published_from']);
 
         $blogs = Blog::query()
-            ->with('store:id,name,timezone')
+            ->with(['store:id,name,timezone', 'topic:id,response'])
             ->forAccount($accountId)
             ->when($filters['store'] ?? null, fn ($query, $store) => $query->where('shopify_store_id', $store))
             ->when($filters['status'] ?? null, fn ($query, $status) => $query->where('status', $status))
@@ -52,6 +55,50 @@ class BlogController extends Controller
             ->latest()
             ->paginate(20)
             ->withQueryString();
+
+        $phrases = $blogs->getCollection()->pluck('primary_keyword')->filter()->map(fn (string $keyword): string => mb_strtolower(trim($keyword)))->unique()->values();
+        $storedKeywords = Keyword::query()
+            ->forAccount($accountId)
+            ->whereIn('phrase', $blogs->getCollection()->pluck('primary_keyword')->filter()->unique()->all())
+            ->get()
+            ->keyBy(fn (Keyword $keyword): string => mb_strtolower(trim($keyword->phrase)));
+        $topicDifficulties = $blogs->getCollection()->mapWithKeys(fn (Blog $blog): array => [
+            mb_strtolower(trim((string) $blog->primary_keyword)) => data_get($blog->topic?->response, 'keyword_difficulty'),
+        ])->filter(fn ($difficulty) => $difficulty !== null);
+        $missingPhrases = $phrases->reject(fn (string $phrase): bool => $storedKeywords->has($phrase) || $topicDifficulties->has($phrase))->values();
+
+        if ($missingPhrases->isNotEmpty() && $research->configured()) {
+            try {
+                $fetchedDifficulties = collect($research->keywordDifficulties($missingPhrases->all()));
+                foreach ($blogs->getCollection() as $blog) {
+                    $phrase = mb_strtolower(trim((string) $blog->primary_keyword));
+                    if ($phrase === '' || ! $fetchedDifficulties->has($phrase)) {
+                        continue;
+                    }
+                    $keyword = Keyword::query()->updateOrCreate([
+                        'account_id' => $accountId,
+                        'shopify_store_id' => $blog->shopify_store_id,
+                        'phrase' => $blog->primary_keyword,
+                    ], [
+                        'source' => 'content_optimization',
+                        'difficulty' => $fetchedDifficulties->get($phrase),
+                    ]);
+                    $storedKeywords->put($phrase, $keyword);
+                }
+            } catch (Throwable $exception) {
+                Log::warning('Content optimization keyword difficulty lookup failed', [
+                    'account_id' => $accountId,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
+        }
+
+        $blogs->through(function (Blog $blog) use ($storedKeywords, $topicDifficulties): Blog {
+            $phrase = mb_strtolower(trim((string) $blog->primary_keyword));
+            $blog->setAttribute('keyword_difficulty', $storedKeywords->get($phrase)?->difficulty ?? $topicDifficulties->get($phrase));
+
+            return $blog;
+        });
 
         return Inertia::render('Blogs/Index', [
             'blogs' => $blogs,

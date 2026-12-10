@@ -4,6 +4,7 @@ namespace Tests\Unit;
 
 use App\Services\DataForSeoService;
 use App\Services\SearchResearchService;
+use Illuminate\Support\Facades\Http;
 use ReflectionMethod;
 use Tests\TestCase;
 
@@ -65,5 +66,45 @@ class SearchResearchServiceTest extends TestCase
         $this->assertSame('https://evo.com/guides/snowboards', $schemeLess['url']);
         $this->assertSame('https://rei.com/learn/snowboards', $encoded['url']);
         $this->assertSame('https://www.burton.com/us/en/content/snowboard-guide', $amp['url']);
+    }
+
+    public function test_it_falls_back_to_the_provider_domain_when_a_google_wrapper_has_no_destination(): void
+    {
+        $search = $this->mock(DataForSeoService::class);
+        $search->shouldReceive('organicResults')->once()->andReturn([[
+            'title' => 'Snowboard buyer guide',
+            'url' => 'https://www.google.com/search?q=snowboard+buyer+guide',
+            'domain' => 'www.outdoorgearlab.com',
+            'description' => 'Compare the leading snowboard options.',
+        ]]);
+
+        $research = new SearchResearchService($search);
+        $result = $research->research('snowboard buyer guide');
+
+        $this->assertSame('https://outdoorgearlab.com', $result['sources'][0]['url']);
+        $this->assertSame('outdoorgearlab.com', $result['sources'][0]['domain']);
+        $this->assertSame('Outdoorgearlab', $result['sources'][0]['site_name']);
+    }
+
+    public function test_it_resolves_an_opaque_google_goto_link_to_the_real_reference_page(): void
+    {
+        Http::fakeSequence()
+            ->push('', 301, ['Location' => 'https://www.google.com/goto?url=opaque-token'])
+            ->push('', 302, ['Location' => 'https://real-snowboard-site.invalid-example.com/size-guide']);
+
+        $search = $this->mock(DataForSeoService::class);
+        $search->shouldReceive('organicResults')->once()->andReturn([[
+            'title' => 'Snowboard sizing guide',
+            'url' => 'https://google.com/goto?url=opaque-token',
+            'domain' => 'google.com',
+            'description' => 'Choose the correct snowboard size.',
+        ]]);
+
+        $result = (new SearchResearchService($search))->research('snowboard sizing guide');
+
+        $this->assertSame(1, $result['validated_source_count']);
+        $this->assertSame('https://real-snowboard-site.invalid-example.com/size-guide', $result['sources'][0]['url']);
+        $this->assertSame('real-snowboard-site.invalid-example.com', $result['sources'][0]['domain']);
+        $this->assertSame('Invalid Example', $result['sources'][0]['site_name']);
     }
 }

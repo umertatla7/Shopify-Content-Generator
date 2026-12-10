@@ -14,6 +14,11 @@ class SearchResearchService
         return $this->search->configured();
     }
 
+    public function keywordDifficulties(array $keywords): array
+    {
+        return $this->search->keywordDifficulties($keywords);
+    }
+
     public function research(string $query, ?string $ownDomain = null): array
     {
         $results = collect($this->search->organicResults($query, 10))
@@ -53,6 +58,7 @@ class SearchResearchService
     private function normalizeResult(array $result): array
     {
         $url = html_entity_decode(trim((string) ($result['url'] ?? '')));
+        $resultDomain = preg_replace('/^www\./', '', strtolower(trim((string) ($result['domain'] ?? ''))));
         if (preg_match('/^https?%3A/i', $url) === 1) {
             $url = urldecode($url);
         }
@@ -76,15 +82,21 @@ class SearchResearchService
             } elseif (preg_match('~/amp/s/([^/]+)(/.*)?$~', (string) parse_url($url, PHP_URL_PATH), $amp) === 1) {
                 $url = 'https://'.$amp[1].($amp[2] ?? '');
                 $domain = $this->domain($url);
+            } elseif (parse_url($url, PHP_URL_PATH) === '/goto') {
+                $destination = $this->resolveGoogleRedirect($url);
+                if ($destination) {
+                    $url = $destination;
+                    $domain = $this->domain($url);
+                }
             }
         }
 
-        if ($url === '' && filled($result['domain'] ?? null)) {
-            $candidateDomain = preg_replace('/^www\./', '', strtolower(trim((string) $result['domain'])));
-            if (! $this->isSearchEngineDomain($candidateDomain)) {
-                $url = 'https://'.$candidateDomain;
-                $domain = $candidateDomain;
-            }
+        if (($url === '' || $this->isSearchEngineDomain($domain))
+            && $resultDomain !== ''
+            && ! $this->isSearchEngineDomain($resultDomain)
+            && filter_var($resultDomain, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false) {
+            $url = 'https://'.$resultDomain;
+            $domain = $resultDomain;
         }
 
         return [
@@ -92,6 +104,38 @@ class SearchResearchService
             'url' => $url,
             'domain' => $domain ?: ($result['domain'] ?? null),
         ];
+    }
+
+    private function resolveGoogleRedirect(string $url): ?string
+    {
+        $current = $url;
+
+        try {
+            for ($attempt = 0; $attempt < 3; $attempt++) {
+                if (! $this->isSearchEngineDomain($this->domain($current))) {
+                    return $this->safePublicUrl($current) ? $current : null;
+                }
+
+                $response = Http::withHeaders(['User-Agent' => 'GrowShopHighResearch/1.0'])
+                    ->withOptions(['allow_redirects' => false])
+                    ->connectTimeout(5)
+                    ->timeout(10)
+                    ->get($current);
+                $location = trim((string) $response->header('Location'));
+
+                if ($location === '') {
+                    return null;
+                }
+
+                $current = $location;
+            }
+        } catch (\Throwable) {
+            return null;
+        }
+
+        return ! $this->isSearchEngineDomain($this->domain($current)) && $this->safePublicUrl($current)
+            ? $current
+            : null;
     }
 
     private function isSearchEngineDomain(string $domain): bool

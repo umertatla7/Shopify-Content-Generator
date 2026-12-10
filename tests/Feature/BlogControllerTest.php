@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Models\Account;
 use App\Models\AccountUser;
 use App\Models\Blog;
+use App\Models\Keyword;
 use App\Models\Plan;
 use App\Models\Product;
 use App\Models\Role;
@@ -24,22 +25,31 @@ class BlogControllerTest extends TestCase
     {
         [$user, $account, $store] = $this->makeCustomerAccount(['monthly_blog_generation'], ['blogs.edit', 'blogs.review']);
 
-        foreach ([Blog::STATUS_DRAFT, Blog::STATUS_PUBLISHED] as $status) {
+        foreach ([Blog::STATUS_DRAFT, Blog::STATUS_PUBLISHED] as $index => $status) {
             Blog::query()->create([
                 'account_id' => $account->id,
                 'shopify_store_id' => $store->id,
                 'title' => ucfirst($status).' article',
                 'body' => '<p>Article body.</p>',
+                'primary_keyword' => $index === 0 ? 'snowboard guide' : 'snowboard care',
                 'status' => $status,
             ]);
         }
+
+        Keyword::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'phrase' => 'snowboard guide',
+            'difficulty' => 37,
+        ]);
 
         $this->actingAs($user)->get('/blogs')
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Blogs/Index')
                 ->has('blogs.data', 2)
-                ->where('blogs.data', fn ($blogs) => collect($blogs)->pluck('status')->sort()->values()->all() === [Blog::STATUS_DRAFT, Blog::STATUS_PUBLISHED]));
+                ->where('blogs.data', fn ($blogs) => collect($blogs)->pluck('status')->sort()->values()->all() === [Blog::STATUS_DRAFT, Blog::STATUS_PUBLISHED])
+                ->where('blogs.data', fn ($blogs) => collect($blogs)->firstWhere('primary_keyword', 'snowboard guide')['keyword_difficulty'] === 37));
     }
 
     public function test_blog_update_can_store_target_word_count_in_payload(): void

@@ -56,6 +56,35 @@ class DataForSeoService
             ->all();
     }
 
+    public function keywordDifficulties(array $keywords): array
+    {
+        $keywords = collect($keywords)
+            ->filter(fn ($keyword) => is_string($keyword) && mb_strlen(trim($keyword)) >= 3)
+            ->map(fn (string $keyword): string => mb_strtolower(trim($keyword)))
+            ->unique()
+            ->take(1000)
+            ->values();
+
+        if ($keywords->isEmpty()) {
+            return [];
+        }
+
+        $payload = $this->post('/v3/dataforseo_labs/google/bulk_keyword_difficulty/live', [[
+            'keywords' => $keywords->all(),
+            'language_code' => 'en',
+            'location_code' => 2840,
+        ]]);
+
+        return collect(Arr::get($payload, 'tasks.0.result.0.items', []))
+            ->filter(fn (array $item): bool => filled($item['keyword'] ?? null))
+            ->mapWithKeys(fn (array $item): array => [
+                mb_strtolower(trim((string) $item['keyword'])) => isset($item['keyword_difficulty'])
+                    ? (int) $item['keyword_difficulty']
+                    : null,
+            ])
+            ->all();
+    }
+
     private function post(string $path, array $payload): array
     {
         if (! $this->configured()) {

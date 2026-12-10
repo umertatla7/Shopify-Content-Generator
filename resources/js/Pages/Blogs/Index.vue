@@ -14,12 +14,8 @@ const props = defineProps({
 
 const selected = ref([]);
 const filters = reactive({
-    store: props.filters.store ?? '',
     status: props.filters.status ?? '',
     keyword: props.filters.keyword ?? '',
-    created_from: props.filters.created_from ?? '',
-    scheduled_from: props.filters.scheduled_from ?? '',
-    published_from: props.filters.published_from ?? '',
 });
 
 const applyFilters = () => router.get('/blogs', filters, { preserveState: true, preserveScroll: true });
@@ -27,22 +23,9 @@ const approve = (blog) => router.post(`/blogs/${blog.id}/approve`, {}, { preserv
 const publish = (blog) => router.post(`/blogs/${blog.id}/publish`, {}, { preserveScroll: true });
 const syncFromShopify = (blog) => router.post(`/blogs/${blog.id}/sync-shopify`, {}, { preserveScroll: true });
 const syncCatalog = () => router.post('/blogs/sync-shopify', {
-    store_id: filters.store || null,
+    store_id: null,
 }, { preserveScroll: true });
 const canPublish = (blog) => ['approved', 'scheduled', 'published'].includes(blog.status);
-const formatStoreTime = (value, blog) => {
-    if (!value) return '-';
-
-    try {
-        return new Intl.DateTimeFormat(undefined, {
-            dateStyle: 'medium',
-            timeStyle: 'short',
-            timeZone: blog.store?.timezone || undefined,
-        }).format(new Date(value));
-    } catch {
-        return new Date(value).toLocaleString();
-    }
-};
 const remove = (blog) => {
     if (confirm(`Delete ${blog.title}?`)) router.delete(`/blogs/${blog.id}`, { preserveScroll: true });
 };
@@ -66,14 +49,7 @@ const publishApproved = () => router.post('/blogs/publish-approved', {}, { prese
                     <button class="btn btn-primary" @click="publishApproved"><Send class="size-4" />Approved</button>
                 </div>
             </div>
-            <div class="panel-body grid gap-3 md:grid-cols-3 xl:grid-cols-6">
-                <div>
-                    <label>Store</label>
-                    <select v-model="filters.store" @change="applyFilters">
-                        <option value="">All</option>
-                        <option v-for="store in props.stores" :key="store.id" :value="store.id">{{ store.name }}</option>
-                    </select>
-                </div>
+            <div class="panel-body grid gap-3 md:grid-cols-[240px_minmax(0,1fr)_auto]">
                 <div>
                     <label>Status</label>
                     <select v-model="filters.status" @change="applyFilters">
@@ -82,21 +58,10 @@ const publishApproved = () => router.post('/blogs/publish-approved', {}, { prese
                     </select>
                 </div>
                 <div>
-                    <label>Keyword</label>
-                    <input v-model="filters.keyword" @keydown.enter="applyFilters" />
+                    <label>Search title or primary keyword</label>
+                    <input v-model="filters.keyword" placeholder="e.g. used snowboard" @keydown.enter="applyFilters" />
                 </div>
-                <div>
-                    <label>Created after</label>
-                    <input v-model="filters.created_from" type="date" @change="applyFilters" />
-                </div>
-                <div>
-                    <label>Scheduled after</label>
-                    <input v-model="filters.scheduled_from" type="date" @change="applyFilters" />
-                </div>
-                <div>
-                    <label>Published after</label>
-                    <input v-model="filters.published_from" type="date" @change="applyFilters" />
-                </div>
+                <button type="button" class="btn btn-secondary self-end" @click="applyFilters">Apply</button>
             </div>
         </section>
 
@@ -107,11 +72,10 @@ const publishApproved = () => router.post('/blogs/publish-approved', {}, { prese
                         <tr>
                             <th class="w-10"></th>
                             <th>Title</th>
-                            <th>Store</th>
                             <th>Status</th>
+                            <th>Primary keyword</th>
+                            <th>KD</th>
                             <th>SEO score</th>
-                            <th>Scheduled date</th>
-                            <th>Published date</th>
                             <th>Actions</th>
                         </tr>
                     </thead>
@@ -128,14 +92,10 @@ const publishApproved = () => router.post('/blogs/publish-approved', {}, { prese
                                 </Link>
                                 <div class="mt-1 max-w-96 truncate text-xs text-zinc-500">{{ blog.primary_keyword ?? 'No primary keyword' }}</div>
                             </td>
-                            <td>{{ blog.store?.name }}</td>
                             <td><span class="badge" :class="`badge-${blog.status}`">{{ blog.status.replace('_', ' ') }}</span></td>
+                            <td class="max-w-64 font-medium text-zinc-700">{{ blog.primary_keyword ?? '—' }}</td>
+                            <td><span class="inline-flex min-w-9 justify-center rounded-full bg-zinc-100 px-2 py-1 text-xs font-black text-zinc-700">{{ blog.keyword_difficulty ?? '—' }}</span></td>
                             <td>{{ blog.seo_score ?? '-' }}</td>
-                            <td>
-                                <div>{{ formatStoreTime(blog.scheduled_at, blog) }}</div>
-                                <div v-if="blog.scheduled_at && blog.store?.timezone" class="text-xs text-zinc-500">{{ blog.store.timezone }}</div>
-                            </td>
-                            <td>{{ formatStoreTime(blog.published_at, blog) }}</td>
                             <td>
                                 <div class="flex gap-2">
                                     <Link class="btn btn-secondary" title="Edit" :href="`/blogs/${blog.id}/edit`"><Edit3 class="size-4" /></Link>
@@ -147,7 +107,7 @@ const publishApproved = () => router.post('/blogs/publish-approved', {}, { prese
                             </td>
                         </tr>
                         <tr v-if="!props.blogs.data.length">
-                            <td colspan="8" class="text-zinc-500">No blogs match the current filters.</td>
+                            <td colspan="7" class="text-zinc-500">No blogs match the current filters.</td>
                         </tr>
                     </tbody>
                 </table>

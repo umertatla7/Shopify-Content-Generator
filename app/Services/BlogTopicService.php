@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AIGeneration;
 use App\Models\BlogTopic;
+use App\Models\Keyword;
 use App\Models\ShopifyStore;
 use App\Models\StoreAnalysis;
 use App\Models\User;
@@ -61,6 +62,17 @@ class BlogTopicService
                 ...$options,
             ]);
             $payload = $this->ai->decodeJson($result['content'], ['topics' => []]);
+            $difficultyByKeyword = [];
+            try {
+                $difficultyByKeyword = $this->research->keywordDifficulties(
+                    collect($payload['topics'] ?? [])->pluck('primary_keyword')->filter()->all(),
+                );
+            } catch (Throwable $exception) {
+                Log::warning('Keyword difficulty research failed', [
+                    'shopify_store_id' => $store->id,
+                    'error' => $exception->getMessage(),
+                ]);
+            }
 
             $generation->update([
                 'provider' => $result['provider'],
@@ -91,9 +103,24 @@ class BlogTopicService
                     return true;
                 })
                 ->take($count)
-                ->map(function (array $topic) use ($store, $analysis, $generation, $options): BlogTopic {
+                ->map(function (array $topic) use ($store, $analysis, $generation, $options, $difficultyByKeyword): BlogTopic {
                     $tones = $options['tone'] ?? [];
                     $tone = is_array($tones) ? implode(', ', $tones) : $tones;
+                    $primaryKeyword = trim((string) ($topic['primary_keyword'] ?? ''));
+                    $keywordDifficulty = $difficultyByKeyword[mb_strtolower($primaryKeyword)] ?? null;
+
+                    if ($primaryKeyword !== '') {
+                        Keyword::query()->updateOrCreate([
+                            'account_id' => $store->account_id,
+                            'shopify_store_id' => $store->id,
+                            'phrase' => $primaryKeyword,
+                        ], array_filter([
+                            'source' => 'blog_generation',
+                            'language' => $options['target_language'] ?? $store->default_language,
+                            'region' => $options['target_region'] ?? $store->country,
+                            'difficulty' => $keywordDifficulty,
+                        ], fn ($value) => $value !== null));
+                    }
 
                     return BlogTopic::query()->create([
                         'account_id' => $store->account_id,
@@ -101,7 +128,7 @@ class BlogTopicService
                         'store_analysis_id' => $analysis?->id,
                         'ai_generation_id' => $generation->id,
                         'title' => $topic['title'] ?? 'Untitled SEO blog topic',
-                        'primary_keyword' => $topic['primary_keyword'] ?? null,
+                        'primary_keyword' => $primaryKeyword ?: null,
                         'secondary_keywords' => $topic['secondary_keywords'] ?? [],
                         'search_intent' => $topic['search_intent'] ?? ($options['intent_label'] ?? $options['intent'] ?? null),
                         'suggested_outline' => $topic['suggested_outline'] ?? [],
@@ -118,6 +145,7 @@ class BlogTopicService
                         'prompt' => $generation->prompt,
                         'response' => array_filter([
                             ...$topic,
+                            'keyword_difficulty' => $keywordDifficulty,
                             'research' => $options['search_research'] ?? null,
                         ], fn ($value) => $value !== null),
                     ]);

@@ -61,4 +61,31 @@ class DataForSeoServiceTest extends TestCase
 
         (new DataForSeoService(new SystemSettingService))->organicResults('query');
     }
+
+    public function test_it_returns_bulk_keyword_difficulty_indexed_by_keyword(): void
+    {
+        config(['services.dataforseo' => [
+            'base_url' => 'https://api.dataforseo.test',
+            'login' => 'login',
+            'password' => 'password',
+        ]]);
+        Http::fake(['https://api.dataforseo.test/*' => Http::response([
+            'status_code' => 20000,
+            'tasks' => [['status_code' => 20000, 'status_message' => 'Ok.', 'result' => [[
+                'items' => [
+                    ['keyword' => 'used snowboard', 'keyword_difficulty' => 47],
+                    ['keyword' => 'snowboard guide', 'keyword_difficulty' => 61],
+                ],
+            ]]]],
+        ])]);
+
+        $results = (new DataForSeoService(new SystemSettingService))->keywordDifficulties([
+            'Used Snowboard',
+            'Snowboard Guide',
+        ]);
+
+        $this->assertSame(['used snowboard' => 47, 'snowboard guide' => 61], $results);
+        Http::assertSent(fn ($request) => $request->url() === 'https://api.dataforseo.test/v3/dataforseo_labs/google/bulk_keyword_difficulty/live'
+            && $request[0]['keywords'] === ['used snowboard', 'snowboard guide']);
+    }
 }
