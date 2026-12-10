@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import ContentOptimizationTabs from '@/Components/ContentOptimizationTabs.vue';
 import TablePagination from '@/Components/TablePagination.vue';
 import { Coins, ExternalLink, LoaderCircle, RefreshCw, Search, Sparkles, UploadCloud, X } from 'lucide-vue-next';
 
@@ -242,9 +243,11 @@ const changePerPage = (perPage) => {
 </script>
 
 <template>
-    <Head title="Collections" />
+    <Head title="Content Optimization · Collections" />
     <AppLayout>
-        <template #title>Collections</template>
+        <template #title>Content Optimization</template>
+
+        <ContentOptimizationTabs active="collections" />
 
         <section class="panel">
             <div class="panel-header flex flex-wrap items-center justify-between gap-3">

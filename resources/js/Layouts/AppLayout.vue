@@ -8,7 +8,6 @@ import {
     BarChart3,
     CalendarClock,
     FileText,
-    Layers,
     LineChart,
     Lightbulb,
     LifeBuoy,
@@ -85,10 +84,8 @@ const customerItems = computed(() => [
     { href: '/stores', label: 'Store', section: 'Overview', icon: ShoppingBag, show: permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: false },
     { href: '/store-audit', label: 'Store Audit', section: 'Overview', icon: ShoppingBag, show: true, locked: !planAccess.value.store_audit },
     { href: '/billing', label: 'Billing', section: 'Overview', icon: CreditCard, show: permissions.value['billing.manage'] || permissions.value['stores.manage'], locked: false },
-    { href: '/products', label: 'Products', section: 'Content', icon: Package, show: permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: !planAccess.value.products },
-    { href: '/collections', label: 'Collections', section: 'Content', icon: Layers, show: permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: !planAccess.value.collections },
     { href: '/topics', label: 'AI Blog Generation', section: 'Content', icon: Lightbulb, show: permissions.value['topics.manage'], locked: !planAccess.value.topics },
-    { href: '/blogs', label: 'Blogs', section: 'Content', icon: FileText, show: permissions.value['blogs.edit'] || permissions.value['blogs.approve'], locked: !planAccess.value.blogs },
+    { href: '/blogs', activePrefixes: ['/blogs', '/products', '/collections'], label: 'Content Optimization', section: 'Content', icon: FileText, show: permissions.value['blogs.edit'] || permissions.value['blogs.approve'] || permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: !planAccess.value.blogs && !planAccess.value.products && !planAccess.value.collections },
     { href: '/blogs?status=scheduled', label: 'Schedule', section: 'Content', icon: CalendarClock, show: permissions.value['blogs.approve'], locked: !planAccess.value.schedule },
     { href: '/rank-tracking', label: 'Keyword Tracking', section: 'Growth', icon: LineChart, show: true, locked: !planAccess.value.rank_tracking },
     { href: '/ai-visibility', label: 'AI Visibility', section: 'Growth', icon: Bot, show: true, locked: !planAccess.value.ai_visibility },
@@ -184,6 +181,8 @@ const isActive = (href) => {
     return href === '/dashboard' ? window.location.pathname === href : path.startsWith(href);
 };
 
+const itemIsActive = (item) => (item.activePrefixes ?? []).some((prefix) => window.location.pathname.startsWith(prefix)) || isActive(item.href);
+
 const logout = () => router.delete('/logout');
 </script>
 
@@ -239,7 +238,7 @@ const logout = () => router.delete('/logout');
                         :title="sidebarCollapsed ? (itemHint(item) ?? item.label) : undefined"
                         :class="itemIsDisabled(item)
                             ? 'bg-amber-50 text-amber-900 hover:bg-amber-100 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-amber-700 focus-visible:ring-offset-2'
-                            : (isActive(item.href)
+                            : (itemIsActive(item)
                                 ? 'bg-teal-50 text-teal-800 shadow-sm ring-1 ring-teal-100'
                                 : 'text-zinc-600 hover:bg-zinc-100 hover:text-zinc-950')"
                     >

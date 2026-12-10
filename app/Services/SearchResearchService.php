@@ -52,7 +52,16 @@ class SearchResearchService
 
     private function normalizeResult(array $result): array
     {
-        $url = trim((string) ($result['url'] ?? ''));
+        $url = html_entity_decode(trim((string) ($result['url'] ?? '')));
+        if (preg_match('/^https?%3A/i', $url) === 1) {
+            $url = urldecode($url);
+        }
+        if (str_starts_with($url, '//')) {
+            $url = 'https:'.$url;
+        }
+        if ($url !== '' && ! str_contains($url, '://') && preg_match('/^[a-z0-9.-]+\.[a-z]{2,}(?:\/|$)/i', $url) === 1) {
+            $url = 'https://'.$url;
+        }
         $domain = $this->domain($url);
 
         if ($this->isSearchEngineDomain($domain)) {
@@ -64,6 +73,17 @@ class SearchResearchService
             if ($destination) {
                 $url = $destination;
                 $domain = $this->domain($url);
+            } elseif (preg_match('~/amp/s/([^/]+)(/.*)?$~', (string) parse_url($url, PHP_URL_PATH), $amp) === 1) {
+                $url = 'https://'.$amp[1].($amp[2] ?? '');
+                $domain = $this->domain($url);
+            }
+        }
+
+        if ($url === '' && filled($result['domain'] ?? null)) {
+            $candidateDomain = preg_replace('/^www\./', '', strtolower(trim((string) $result['domain'])));
+            if (! $this->isSearchEngineDomain($candidateDomain)) {
+                $url = 'https://'.$candidateDomain;
+                $domain = $candidateDomain;
             }
         }
 

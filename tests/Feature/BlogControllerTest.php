@@ -12,12 +12,35 @@ use App\Models\ShopifyStore;
 use App\Models\User;
 use App\Services\Shopify\ShopifySyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
 use Mockery;
 use Tests\TestCase;
 
 class BlogControllerTest extends TestCase
 {
     use RefreshDatabase;
+
+    public function test_content_optimization_lists_both_draft_and_published_blogs(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount(['monthly_blog_generation'], ['blogs.edit', 'blogs.review']);
+
+        foreach ([Blog::STATUS_DRAFT, Blog::STATUS_PUBLISHED] as $status) {
+            Blog::query()->create([
+                'account_id' => $account->id,
+                'shopify_store_id' => $store->id,
+                'title' => ucfirst($status).' article',
+                'body' => '<p>Article body.</p>',
+                'status' => $status,
+            ]);
+        }
+
+        $this->actingAs($user)->get('/blogs')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Blogs/Index')
+                ->has('blogs.data', 2)
+                ->where('blogs.data', fn ($blogs) => collect($blogs)->pluck('status')->sort()->values()->all() === [Blog::STATUS_DRAFT, Blog::STATUS_PUBLISHED]));
+    }
 
     public function test_blog_update_can_store_target_word_count_in_payload(): void
     {

@@ -2,6 +2,7 @@
 import { reactive, ref } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import ContentOptimizationTabs from '@/Components/ContentOptimizationTabs.vue';
 import { CheckCircle, Edit3, RefreshCw, Send, Trash2 } from 'lucide-vue-next';
 
 const props = defineProps({
@@ -50,13 +51,15 @@ const publishApproved = () => router.post('/blogs/publish-approved', {}, { prese
 </script>
 
 <template>
-    <Head title="Blogs" />
+    <Head title="Content Optimization · Blogs" />
     <AppLayout>
-        <template #title>Blogs</template>
+        <template #title>Content Optimization</template>
+
+        <ContentOptimizationTabs active="blogs" />
 
         <section class="panel mb-6">
             <div class="panel-header">
-                <h2 class="text-sm font-bold text-zinc-950">Filters</h2>
+                <div><h2 class="text-sm font-bold text-zinc-950">Blogs</h2><p class="mt-1 text-xs text-zinc-500">Drafts remain here until you are ready to publish; published articles stay available for future optimization.</p></div>
                 <div class="flex flex-wrap gap-2">
                     <button class="btn btn-secondary" @click="syncCatalog"><RefreshCw class="size-4" />Sync Shopify</button>
                     <button class="btn btn-secondary" :disabled="!selected.length" @click="publishSelected"><Send class="size-4" />Selected</button>

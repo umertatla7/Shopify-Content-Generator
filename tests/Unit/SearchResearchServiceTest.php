@@ -52,4 +52,18 @@ class SearchResearchServiceTest extends TestCase
         $this->assertSame('lib-tech.com', $result['domain']);
         $this->assertSame('Lib Tech', $siteName->invoke($service, $result['domain']));
     }
+
+    public function test_it_normalizes_scheme_less_encoded_and_google_amp_result_urls(): void
+    {
+        $service = new SearchResearchService($this->mock(DataForSeoService::class));
+        $normalize = new ReflectionMethod($service, 'normalizeResult');
+
+        $schemeLess = $normalize->invoke($service, ['url' => '//evo.com/guides/snowboards']);
+        $encoded = $normalize->invoke($service, ['url' => 'https%3A%2F%2Frei.com%2Flearn%2Fsnowboards']);
+        $amp = $normalize->invoke($service, ['url' => 'https://www.google.com/amp/s/www.burton.com/us/en/content/snowboard-guide']);
+
+        $this->assertSame('https://evo.com/guides/snowboards', $schemeLess['url']);
+        $this->assertSame('https://rei.com/learn/snowboards', $encoded['url']);
+        $this->assertSame('https://www.burton.com/us/en/content/snowboard-guide', $amp['url']);
+    }
 }
