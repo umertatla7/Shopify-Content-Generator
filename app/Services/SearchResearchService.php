@@ -97,6 +97,10 @@ class SearchResearchService
 
     private function pageFacts(string $url): array
     {
+        if (! $this->safeToFetch($url)) {
+            return ['title' => null, 'word_count' => 0, 'headings' => []];
+        }
+
         try {
             $response = Http::withHeaders(['User-Agent' => 'GrowShopHighResearch/1.0'])
                 ->withOptions(['allow_redirects' => false])->connectTimeout(5)->timeout(10)->get($url);
@@ -131,7 +135,34 @@ class SearchResearchService
         if (filter_var($host, FILTER_VALIDATE_IP)) {
             return filter_var($host, FILTER_VALIDATE_IP, FILTER_FLAG_NO_PRIV_RANGE | FILTER_FLAG_NO_RES_RANGE) !== false;
         }
-        $addresses = gethostbynamel($host) ?: [];
+
+        return filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false;
+    }
+
+    private function safeToFetch(string $url): bool
+    {
+        if (! $this->safePublicUrl($url)) {
+            return false;
+        }
+
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
+        if (filter_var($host, FILTER_VALIDATE_IP)) {
+            return true;
+        }
+
+        $records = function_exists('dns_get_record')
+            ? @dns_get_record($host, DNS_A | DNS_AAAA)
+            : [];
+        $addresses = collect(is_array($records) ? $records : [])
+            ->flatMap(fn (array $record): array => array_values(array_filter([
+                $record['ip'] ?? null,
+                $record['ipv6'] ?? null,
+            ])))
+            ->all();
+
+        if ($addresses === []) {
+            $addresses = gethostbynamel($host) ?: [];
+        }
         if ($addresses === []) {
             return false;
         }

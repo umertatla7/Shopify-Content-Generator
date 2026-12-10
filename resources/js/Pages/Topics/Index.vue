@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
+import PerformanceMeter from '@/Components/PerformanceMeter.vue';
 import { ArrowLeft, ArrowRight, Check, CheckCircle2, Circle, Coins, ExternalLink, FileText, Layers3, LoaderCircle, RefreshCw, Save, Search, Send, Sparkles } from 'lucide-vue-next';
 
 const props = defineProps({
@@ -94,11 +95,6 @@ const normalizeOutline = (outline) => (outline ?? []).map((section) => {
     return { heading: section?.heading || '', word_count: Number(section?.word_count || 160), bullet_points: [...(section?.bullet_points ?? [])] };
 }).filter((section) => section.heading.trim());
 const researchIssue = computed(() => selectedTopic.value?.response?.research?.error || null);
-const scoreColor = computed(() => {
-    const score = Number(articleResult.value?.score || 0);
-    return score >= 80 ? '#0f766e' : score >= 60 ? '#f59e0b' : '#dc2626';
-});
-const scoreDegrees = computed(() => Math.max(0, Math.min(100, Number(articleResult.value?.score || 0))) * 1.8);
 const outlineWordCount = computed(() => outlineSections.value.reduce((total, section) => total + Number(section.word_count || 0), 0));
 
 watch(selectedTopic, (topic) => {
@@ -431,12 +427,7 @@ onBeforeUnmount(stopProgress);
 
                         <aside class="h-fit space-y-4 xl:sticky xl:top-5">
                             <div class="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-                                <h3 class="text-center font-black text-zinc-950">Article quality</h3>
-                                <div class="relative mx-auto mt-5 h-[92px] w-[184px] overflow-hidden">
-                                    <div class="absolute inset-0 size-[184px] rounded-full" :style="{ background: `conic-gradient(from 270deg, ${scoreColor} 0deg ${scoreDegrees}deg, #e4e4e7 ${scoreDegrees}deg 180deg, transparent 180deg)` }"></div>
-                                    <div class="absolute left-[24px] top-[24px] size-[136px] rounded-full bg-white"></div>
-                                    <div class="absolute inset-x-0 bottom-0 text-center"><span class="text-4xl font-black" :style="{ color: scoreColor }">{{ articleResult.score }}</span><span class="text-sm font-bold text-zinc-400">/100</span></div>
-                                </div>
+                                <PerformanceMeter :score="articleResult.score" title="Article quality" />
                                 <div class="mt-5 grid grid-cols-2 gap-2 text-center text-xs"><div class="rounded-lg bg-teal-50 p-2"><strong class="block text-base text-teal-800">{{ articleResult.seo_score }}</strong><span class="text-teal-700">SEO</span></div><div class="rounded-lg bg-violet-50 p-2"><strong class="block text-base text-violet-800">{{ articleResult.readability_score }}</strong><span class="text-violet-700">Readability</span></div></div>
                             </div>
                             <div v-for="group in [{ key: 'page_overview', title: 'Page overview' }, { key: 'technical', title: 'Technical' }, { key: 'ai_coverage', title: 'AI visibility coverage' }]" :key="group.key" class="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">

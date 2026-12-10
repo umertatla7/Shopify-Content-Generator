@@ -9,6 +9,33 @@ use Tests\TestCase;
 
 class SearchResearchServiceTest extends TestCase
 {
+    public function test_it_keeps_a_valid_reference_when_server_dns_cannot_fetch_the_page(): void
+    {
+        $search = $this->mock(DataForSeoService::class);
+        $search->shouldReceive('organicResults')->once()->andReturn([[
+            'title' => 'A useful buying guide',
+            'url' => 'https://reference-site.invalid-domain-example.com/guide',
+            'description' => 'Search result summary.',
+        ]]);
+
+        $research = (new SearchResearchService($search))->research('buying guide');
+
+        $this->assertSame(1, $research['validated_source_count']);
+        $this->assertSame('reference-site.invalid-domain-example.com', $research['sources'][0]['domain']);
+        $this->assertSame('Invalid Domain Example', $research['sources'][0]['site_name']);
+        $this->assertSame(0, $research['sources'][0]['word_count']);
+    }
+
+    public function test_it_accepts_a_valid_public_hostname_for_display_without_requiring_dns_resolution(): void
+    {
+        $service = new SearchResearchService($this->mock(DataForSeoService::class));
+        $safePublicUrl = new ReflectionMethod($service, 'safePublicUrl');
+
+        $this->assertTrue($safePublicUrl->invoke($service, 'https://reference-site.invalid-domain-example.com/guide'));
+        $this->assertFalse($safePublicUrl->invoke($service, 'http://localhost/internal'));
+        $this->assertFalse($safePublicUrl->invoke($service, 'http://127.0.0.1/internal'));
+    }
+
     public function test_it_unwraps_google_redirects_and_derives_the_real_site_name(): void
     {
         $service = new SearchResearchService($this->mock(DataForSeoService::class));
