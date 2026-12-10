@@ -16,6 +16,7 @@ use App\Support\ShopifyContext;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 use Inertia\Inertia;
 use Inertia\Response;
 use RuntimeException;
@@ -90,6 +91,12 @@ class BlogTopicController extends Controller
 
     public function generate(Request $request, ShopifyStore $store, BlogTopicService $topics, CreditService $credits, PlanLimitService $planLimits): RedirectResponse
     {
+        Log::info('Topic generation controller reached.', [
+            'store_id' => $store->id,
+            'user_id' => $request->user()?->id,
+            'seed_keyword' => $request->string('seed_keyword')->toString(),
+        ]);
+
         $this->authorize('create', BlogTopic::class);
         $this->authorize('view', $store);
         abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)['topics'], 403);
