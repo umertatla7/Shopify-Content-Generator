@@ -3,7 +3,7 @@ import { computed, ref, watch } from 'vue';
 import { Head, router, useForm } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import InfoHint from '@/Components/InfoHint.vue';
-import { Check, ChevronDown, Coins, FilePlus2, Filter, LoaderCircle, Search, Sparkles, Target, X } from 'lucide-vue-next';
+import { Check, ChevronDown, Coins, FilePlus2, Filter, LoaderCircle, RefreshCw, Search, Sparkles, Target, X } from 'lucide-vue-next';
 
 const props = defineProps({
     stores: Array,
@@ -99,6 +99,7 @@ const selectedTopics = ref([]);
 const topicFilter = ref('waiting');
 const showGenerateForm = ref(true);
 const showAdvanced = ref(false);
+const suggestionOffset = ref(0);
 const form = useForm({
     store_id: selectedStoreId.value,
     seed_keyword: '',
@@ -157,8 +158,22 @@ const visibleTopics = computed(() => {
     return waitingTopics.value;
 });
 const isNewBatch = (topic) => Boolean(props.latestGeneration?.id) && Number(topic.ai_generation_id) === Number(props.latestGeneration.id);
+const appBasePath = typeof window === 'undefined'
+    ? ''
+    : (window.location.pathname.match(/^(.*)\/topics(?:\/|$)/)?.[1] ?? '');
+const appUrl = (path) => `${appBasePath}${path}`;
+const visibleKeywordSuggestions = computed(() => {
+    const suggestions = props.keywordSuggestions ?? [];
+    if (suggestions.length <= 4) return suggestions;
+
+    return Array.from({ length: Math.min(4, suggestions.length) }, (_, index) => suggestions[(suggestionOffset.value + index) % suggestions.length]);
+});
 const selectKeyword = (keyword) => {
     form.seed_keyword = keyword;
+};
+const changeSuggestions = () => {
+    const count = props.keywordSuggestions?.length ?? 0;
+    if (count > 4) suggestionOffset.value = (suggestionOffset.value + 4) % count;
 };
 
 const blogIntent = (topic) => topic.response?.blog_intent || topic.response?.suggested_category || topic.search_intent || 'Blog article';
@@ -204,7 +219,7 @@ watch(() => form.store_id, () => {
 
 const generate = () => {
     if (!form.store_id) return;
-    form.post(`/stores/${form.store_id}/topics`, {
+    form.post(appUrl(`/stores/${form.store_id}/topics`), {
         preserveScroll: true,
         onSuccess: () => {
             showGenerateForm.value = false;
@@ -216,17 +231,17 @@ const generate = () => {
     });
 };
 
-const approve = (topic, generateBlog = false) => router.post(`/topics/${topic.id}/approve`, { generate_blog: generateBlog }, { preserveScroll: true });
-const reject = (topic) => router.post(`/topics/${topic.id}/reject`, {}, {
+const approve = (topic, generateBlog = false) => router.post(appUrl(`/topics/${topic.id}/approve`), { generate_blog: generateBlog }, { preserveScroll: true });
+const reject = (topic) => router.post(appUrl(`/topics/${topic.id}/reject`), {}, {
     preserveScroll: true,
     onSuccess: () => {
         selectedTopics.value = selectedTopics.value.filter((id) => id !== topic.id);
     },
 });
-const generateBlog = (topic) => router.post(`/topics/${topic.id}/generate-blog`, {}, { preserveScroll: true });
+const generateBlog = (topic) => router.post(appUrl(`/topics/${topic.id}/generate-blog`), {}, { preserveScroll: true });
 const generateSelectedBlogs = () => {
     draftForm.topic_ids = selectedTopics.value;
-    draftForm.post('/topics/generate-selected-blogs', {
+    draftForm.post(appUrl('/topics/generate-selected-blogs'), {
         preserveScroll: true,
         onSuccess: () => {
             selectedTopics.value = [];
@@ -245,7 +260,7 @@ const openExistingBlog = (topic) => {
     const blogId = topic.blogs?.[0]?.id;
 
     if (blogId) {
-        router.get(`/blogs/${blogId}/edit`);
+        router.get(appUrl(`/blogs/${blogId}/edit`));
     }
 };
 </script>
@@ -284,12 +299,18 @@ const openExistingBlog = (topic) => {
                             </div>
                             <div v-if="props.keywordSuggestions?.length" class="mt-5 flex flex-wrap items-center gap-2">
                                 <span class="mr-1 text-xs font-semibold text-emerald-100">Suggested from your store</span>
-                                <button v-for="keyword in props.keywordSuggestions" :key="keyword" type="button" class="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white hover:text-teal-800" @click="selectKeyword(keyword)">{{ keyword }}</button>
+                                <button v-for="keyword in visibleKeywordSuggestions" :key="keyword" type="button" class="rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-white transition hover:bg-white hover:text-teal-800" @click="selectKeyword(keyword)">{{ keyword }}</button>
+                                <button v-if="props.keywordSuggestions.length > 4" type="button" class="ml-1 inline-flex items-center gap-1.5 rounded-full border border-amber-200/50 bg-amber-200/15 px-3 py-1.5 text-xs font-bold text-amber-50 transition hover:bg-amber-200 hover:text-teal-950" @click="changeSuggestions">
+                                    <RefreshCw class="size-3.5" /> Change suggestions
+                                </button>
                             </div>
                         </div>
                     </div>
 
                     <div class="space-y-5 px-5 pb-5 sm:px-8">
+                    <div v-if="form.errors.topics || form.errors.count" class="rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm font-semibold text-rose-800">
+                        {{ form.errors.topics || form.errors.count }}
+                    </div>
                     <div class="grid gap-3 sm:grid-cols-3">
                         <div class="flex items-center gap-3 rounded-xl bg-teal-50 p-4"><Target class="size-5 text-teal-700" /><div><p class="text-xs font-semibold uppercase text-teal-700">Output</p><p class="font-bold text-zinc-900">{{ form.count }} blog ideas</p></div></div>
                         <div class="flex items-center gap-3 rounded-xl bg-amber-50 p-4"><Coins class="size-5 text-amber-700" /><div><p class="text-xs font-semibold uppercase text-amber-700">Exact cost</p><p class="font-bold text-zinc-900">{{ generationCreditCost }} credits</p></div></div>
@@ -412,6 +433,33 @@ const openExistingBlog = (topic) => {
                     </div>
                     </div>
                 </form>
+            </section>
+
+            <section v-if="!allTopicCards.length" class="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm sm:p-7">
+                <div class="mb-5">
+                    <h2 class="text-base font-black text-zinc-950">How AI Blog Generation works</h2>
+                    <p class="mt-1 text-sm text-zinc-500">A guided research workflow—not a one-click black box.</p>
+                </div>
+                <div class="grid gap-4 md:grid-cols-3">
+                    <div class="rounded-xl border border-zinc-200 p-5">
+                        <div class="mb-5 flex h-28 items-center justify-center rounded-xl bg-teal-50"><Search class="size-10 text-teal-700" /></div>
+                        <p class="text-xs font-black uppercase tracking-wider text-teal-700">Step 1</p>
+                        <h3 class="mt-2 font-black text-zinc-950">Choose a seed keyword</h3>
+                        <p class="mt-1 text-sm leading-6 text-zinc-500">Start with a phrase you want customers to find. Store suggestions help you choose a relevant direction.</p>
+                    </div>
+                    <div class="rounded-xl border border-zinc-200 p-5">
+                        <div class="mb-5 flex h-28 items-center justify-center rounded-xl bg-amber-50"><Target class="size-10 text-amber-700" /></div>
+                        <p class="text-xs font-black uppercase tracking-wider text-amber-700">Step 2</p>
+                        <h3 class="mt-2 font-black text-zinc-950">Research real search results</h3>
+                        <p class="mt-1 text-sm leading-6 text-zinc-500">We analyze ranking pages, search intent, useful angles, and content depth before recommending articles.</p>
+                    </div>
+                    <div class="rounded-xl border border-zinc-200 p-5">
+                        <div class="mb-5 flex h-28 items-center justify-center rounded-xl bg-violet-50"><FilePlus2 class="size-10 text-violet-700" /></div>
+                        <p class="text-xs font-black uppercase tracking-wider text-violet-700">Step 3</p>
+                        <h3 class="mt-2 font-black text-zinc-950">Build the blog with control</h3>
+                        <p class="mt-1 text-sm leading-6 text-zinc-500">Pick an opportunity, review sources and the outline, then generate and optimize the article.</p>
+                    </div>
+                </div>
             </section>
 
             <section class="space-y-4">
