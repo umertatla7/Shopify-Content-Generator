@@ -8,6 +8,7 @@ import { Check, Coins, FilePlus2, Filter, LoaderCircle, RefreshCw, Search, Spark
 const props = defineProps({
     stores: Array,
     credits: Object,
+    topicPlan: Object,
     topicCreditCost: Number,
     collections: Array,
     latestGeneration: Object,
@@ -29,6 +30,10 @@ const countryCodeMap = {
 };
 
 const selectedStoreId = computed(() => props.stores[0]?.id ?? '');
+const topicAllowance = props.topicPlan?.remaining;
+const initialTopicCount = topicAllowance === null || topicAllowance === undefined
+    ? 5
+    : Math.min(5, Math.max(0, Number(topicAllowance)));
 const selectedTopics = ref([]);
 const topicFilter = ref('waiting');
 const showGenerateForm = ref(true);
@@ -45,7 +50,7 @@ const researchSteps = [
 const form = useForm({
     store_id: selectedStoreId.value,
     seed_keyword: '',
-    count: 5,
+    count: initialTopicCount,
     target_country: '',
     target_state: '',
     target_city: '',
@@ -229,7 +234,7 @@ const openExistingBlog = (topic) => {
                                     <input v-model="form.seed_keyword" class="!h-14 !rounded-xl !border-white/20 !bg-white !pl-5 !pr-12 !text-base !font-semibold !text-zinc-950 shadow-lg placeholder:!font-normal" placeholder="e.g. used snowboards, organic skincare, running shoes" autofocus />
                                     <Sparkles class="absolute right-4 top-1/2 size-5 -translate-y-1/2 text-teal-600" />
                                 </div>
-                                <button class="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-[#ffcf5c] px-6 font-black text-[#173b39] shadow-lg transition hover:bg-[#ffda7c] disabled:opacity-50" :disabled="isResearching || !form.store_id || !form.seed_keyword.trim() || !hasEnoughCredits || exceedsRecommendedTopicLimit">
+                                <button class="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-[#ffcf5c] px-6 font-black text-[#173b39] shadow-lg transition hover:bg-[#ffda7c] disabled:opacity-50" :disabled="isResearching || !form.store_id || !form.seed_keyword.trim() || form.count < 1 || !hasEnoughCredits || exceedsRecommendedTopicLimit">
                                     <LoaderCircle v-if="isResearching" class="size-5 animate-spin" /><Sparkles v-else class="size-5" /> Find blog opportunities
                                 </button>
                             </div>
@@ -280,6 +285,7 @@ const openExistingBlog = (topic) => {
                             <div class="flex justify-between gap-3"><span class="text-zinc-500">Credits remaining</span><span class="font-semibold text-zinc-950">{{ props.credits.balance.toLocaleString() }}</span></div>
                             <div class="mt-1 flex justify-between gap-3"><span class="text-zinc-500">This generation</span><span class="font-semibold text-zinc-950">{{ generationCreditCost }} credits</span></div>
                             <p v-if="!hasEnoughCredits" class="mt-2 text-xs font-semibold text-rose-700">Not enough credits for this topic batch.</p>
+                            <p v-if="form.count < 1" class="mt-2 text-xs font-semibold text-rose-700">Your monthly blog opportunity allowance has been used.</p>
                             <p v-if="exceedsRecommendedTopicLimit" class="mt-2 text-xs font-semibold text-rose-700">Lower the topic count or select/sync more product data to avoid repeated or weak ideas.</p>
                             <p v-if="props.latestGeneration?.status === 'failed' && props.latestGeneration?.error_message" class="mt-2 text-xs font-semibold text-rose-700">Last research failed: {{ props.latestGeneration.error_message }}</p>
                         </div>

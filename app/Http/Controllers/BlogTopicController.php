@@ -39,6 +39,7 @@ class BlogTopicController extends Controller
         }
 
         $credits = app(CreditService::class);
+        $planLimits = app(PlanLimitService::class);
         $shopifyContext = app(ShopifyContext::class);
 
         return Inertia::render('Topics/Index', [
@@ -51,6 +52,7 @@ class BlogTopicController extends Controller
                     'topic_generation_url' => $shopifyContext->decorate(route('topics.generate', $store), $request),
                 ]),
             'credits' => $credits->summary($request->user()->currentAccount),
+            'topicPlan' => data_get($planLimits->summary($request->user()->currentAccount), 'metrics.topics'),
             'topicCreditCost' => CreditService::TOPIC_CREDITS,
             'keywordSuggestions' => $this->keywordSuggestions($accountId),
             'collections' => ShopifyCollection::query()
