@@ -10,6 +10,7 @@ use App\Models\ShopifySyncLog;
 use App\Services\Shopify\ShopifyService;
 use App\Services\Shopify\ShopifyReconnectRequiredException;
 use App\Services\Shopify\ShopifySyncService;
+use App\Services\Shopify\ShopifyWebhookRegistrar;
 use App\Support\PlanFeatureGate;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -168,9 +169,17 @@ class ShopifyStoreController extends Controller
         return back()->with('status', 'Store credentials saved.');
     }
 
-    public function sync(Request $request, ShopifyStore $store, ShopifySyncService $sync): RedirectResponse
+    public function sync(Request $request, ShopifyStore $store, ShopifySyncService $sync, ShopifyWebhookRegistrar $webhooks): RedirectResponse
     {
         $this->authorize('sync', $store);
+
+        if ((bool) config('services.shopify.register_webhooks', false)) {
+            try {
+                $webhooks->register($store->loadMissing('credential'));
+            } catch (Throwable) {
+                // A catalog refresh should still run if Shopify temporarily rejects webhook reconciliation.
+            }
+        }
 
         $log = ShopifySyncLog::query()->create([
             'account_id' => $store->account_id,

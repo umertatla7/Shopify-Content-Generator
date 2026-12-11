@@ -9,6 +9,9 @@
         @endif
         <title inertia>{{ config('app.name', 'GrowShopHigh') }}</title>
         <link rel="icon" type="image/png" href="/images/growshophigh-app-icon.png">
+        <link rel="preconnect" href="https://fonts.googleapis.com">
+        <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+        <link href="https://fonts.googleapis.com/css2?family=Raleway:wght@400;500;600;700;800&display=swap" rel="stylesheet">
         @vite(['resources/css/app.css', 'resources/js/app.js'])
         @inertiaHead
     </head>

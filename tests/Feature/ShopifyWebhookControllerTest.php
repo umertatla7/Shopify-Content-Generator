@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Jobs\SyncShopifyCatalogResourceJob;
 use App\Models\Account;
 use App\Models\Plan;
 use App\Models\ShopifyCredential;
@@ -10,6 +11,7 @@ use App\Models\ShopifyWebhookDelivery;
 use App\Models\Subscription;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 use Tests\TestCase;
@@ -87,6 +89,35 @@ class ShopifyWebhookControllerTest extends TestCase
         $delivery = ShopifyWebhookDelivery::query()->firstOrFail();
         $this->assertSame(hash('sha256', $payload), $delivery->payload_hash);
         $this->assertStringNotContainsString('private@example.com', json_encode($delivery->toArray()));
+    }
+
+    public function test_catalog_webhooks_queue_automatic_product_and_collection_syncs(): void
+    {
+        $store = $this->store();
+        Bus::fake();
+
+        foreach ([
+            'products/create' => 'products',
+            'products/update' => 'products',
+            'products/delete' => 'products',
+            'collections/create' => 'collections',
+            'collections/update' => 'collections',
+            'collections/delete' => 'collections',
+        ] as $topic => $resource) {
+            $payload = json_encode(['id' => fake()->randomNumber(), 'shop_domain' => $store->shop_domain]);
+
+            $this->call(
+                'POST',
+                '/api/webhooks/shopify',
+                [],
+                [],
+                [],
+                $this->serverHeaders($this->headers($topic, $payload, shop: $store->shop_domain)),
+                $payload,
+            )->assertOk();
+
+            Bus::assertDispatched(SyncShopifyCatalogResourceJob::class, fn (SyncShopifyCatalogResourceJob $job): bool => $job->storeId === $store->id && $job->resource === $resource);
+        }
     }
 
     public function test_shop_redact_deletes_the_store_and_cascaded_shop_data(): void

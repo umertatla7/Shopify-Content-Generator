@@ -1,6 +1,6 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import ContentOptimizationTabs from '@/Components/ContentOptimizationTabs.vue';
 import TablePagination from '@/Components/TablePagination.vue';
@@ -22,7 +22,6 @@ const contentError = ref('');
 const contentStatus = ref('');
 const generatingContent = ref(false);
 const pushingContent = ref(false);
-const syncingStore = ref(false);
 const benefitsText = ref('[]');
 const faqText = ref('[]');
 const contentForm = ref({
@@ -158,16 +157,6 @@ const openCollection = (collection) => {
     };
 };
 
-const syncStore = () => {
-    if (!props.primaryStore?.id) return;
-
-    syncingStore.value = true;
-    router.post(`/stores/${props.primaryStore.id}/sync`, {}, {
-        preserveScroll: true,
-        onFinish: () => syncingStore.value = false,
-    });
-};
-
 const generateContent = async () => {
     if (!selected.value || !hasEnoughCredits.value) return;
 
@@ -256,16 +245,10 @@ const changePerPage = (perPage) => {
                     <p class="text-xs text-zinc-500">{{ collectionCountLabel }}</p>
                 </div>
                 <div class="flex flex-wrap gap-2">
-                    <button v-if="props.primaryStore?.id" class="btn btn-secondary" type="button" :disabled="syncingStore" @click="syncStore">
-                        <LoaderCircle v-if="syncingStore" class="size-4 animate-spin" />
-                        <RefreshCw v-else class="size-4" />
-                        Sync collections
-                    </button>
                     <button class="btn btn-secondary" type="button" @click="applyFilters">
                         <RefreshCw class="size-4" />
                         Refresh view
                     </button>
-                    <Link href="/stores" class="btn btn-secondary">Store center</Link>
                 </div>
             </div>
 

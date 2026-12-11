@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Jobs\SyncShopifyCatalogResourceJob;
 use App\Models\ActivityLog;
 use App\Models\ShopifyStore;
 use App\Models\ShopifyWebhookDelivery;
@@ -133,6 +134,18 @@ class ShopifyWebhookController extends Controller
             return;
         }
 
+        if (str_starts_with($topic, 'products/')) {
+            SyncShopifyCatalogResourceJob::dispatch($store->id, 'products')->afterCommit();
+
+            return;
+        }
+
+        if (str_starts_with($topic, 'collections/')) {
+            SyncShopifyCatalogResourceJob::dispatch($store->id, 'collections')->afterCommit();
+
+            return;
+        }
+
         if ($topic === 'shop/redact') {
             DB::transaction(function () use ($store): void {
                 $account = $store->account()->with('users:id')->first();
@@ -167,6 +180,12 @@ class ShopifyWebhookController extends Controller
             'customers/redact',
             'shop/redact',
             'app_subscriptions/update',
+            'products/create',
+            'products/update',
+            'products/delete',
+            'collections/create',
+            'collections/update',
+            'collections/delete',
         ];
     }
 

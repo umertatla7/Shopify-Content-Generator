@@ -407,48 +407,44 @@ class ShopifyGraphqlServiceTest extends TestCase
             'admin_api_access_token' => 'shpat_test_token',
         ]);
 
-        Http::fake([
-            'https://acme.myshopify.com/admin/api/2026-04/graphql.json' => Http::sequence()
-                ->push([
-                    'data' => [
-                        'webhookSubscriptions' => [
-                            'nodes' => [[
-                                'id' => 'gid://shopify/WebhookSubscription/1',
-                                'topic' => 'APP_UNINSTALLED',
-                                'uri' => 'https://old.example.com/webhooks',
-                            ]],
-                        ],
+        Http::fake(function ($request) {
+            $data = $request->data();
+            $query = $data['query'] ?? '';
+
+            if (str_contains($query, 'GrowShopHighWebhookSubscriptions')) {
+                return Http::response(['data' => ['webhookSubscriptions' => ['nodes' => [[
+                    'id' => 'gid://shopify/WebhookSubscription/1',
+                    'topic' => 'APP_UNINSTALLED',
+                    'uri' => 'https://old.example.com/webhooks',
+                ]]]]]);
+            }
+
+            if (str_contains($query, 'webhookSubscriptionUpdate')) {
+                return Http::response(['data' => ['webhookSubscriptionUpdate' => [
+                    'webhookSubscription' => [
+                        'id' => 'gid://shopify/WebhookSubscription/1',
+                        'topic' => 'APP_UNINSTALLED',
+                        'uri' => 'https://app.growshophigh.com/api/webhooks/shopify',
                     ],
-                ])
-                ->push([
-                    'data' => [
-                        'webhookSubscriptionUpdate' => [
-                            'webhookSubscription' => [
-                                'id' => 'gid://shopify/WebhookSubscription/1',
-                                'topic' => 'APP_UNINSTALLED',
-                                'uri' => 'https://app.growshophigh.com/api/webhooks/shopify',
-                            ],
-                            'userErrors' => [],
-                        ],
-                    ],
-                ])
-                ->push([
-                    'data' => [
-                        'webhookSubscriptionCreate' => [
-                            'webhookSubscription' => [
-                                'id' => 'gid://shopify/WebhookSubscription/2',
-                                'topic' => 'APP_SUBSCRIPTIONS_UPDATE',
-                                'uri' => 'https://app.growshophigh.com/api/webhooks/shopify',
-                            ],
-                            'userErrors' => [],
-                        ],
-                    ],
-                ]),
-        ]);
+                    'userErrors' => [],
+                ]]]);
+            }
+
+            $topic = $data['variables']['topic'] ?? 'UNKNOWN';
+
+            return Http::response(['data' => ['webhookSubscriptionCreate' => [
+                'webhookSubscription' => [
+                    'id' => 'gid://shopify/WebhookSubscription/'.fake()->unique()->randomNumber(),
+                    'topic' => $topic,
+                    'uri' => 'https://app.growshophigh.com/api/webhooks/shopify',
+                ],
+                'userErrors' => [],
+            ]]]);
+        });
 
         app(ShopifyWebhookRegistrar::class)->register($store->fresh('credential'));
 
-        Http::assertSentCount(3);
+        Http::assertSentCount(9);
 
         $requests = collect(Http::recorded())->map(fn (array $record) => $record[0])->values();
 
@@ -458,9 +454,14 @@ class ShopifyGraphqlServiceTest extends TestCase
             'webhookSubscription' => ['uri' => 'https://app.growshophigh.com/api/webhooks/shopify'],
         ], $requests[1]->data()['variables']);
         $this->assertSame([
-            'topic' => 'APP_SUBSCRIPTIONS_UPDATE',
-            'webhookSubscription' => ['uri' => 'https://app.growshophigh.com/api/webhooks/shopify'],
-        ], $requests[2]->data()['variables']);
+            'APP_SUBSCRIPTIONS_UPDATE',
+            'COLLECTIONS_CREATE',
+            'COLLECTIONS_DELETE',
+            'COLLECTIONS_UPDATE',
+            'PRODUCTS_CREATE',
+            'PRODUCTS_DELETE',
+            'PRODUCTS_UPDATE',
+        ], $requests->slice(2)->map(fn ($request) => $request->data()['variables']['topic'])->sort()->values()->all());
     }
 
     public function test_webhook_registrar_surfaces_shopify_validation_errors(): void

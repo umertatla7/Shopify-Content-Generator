@@ -11,6 +11,12 @@ class ShopifyWebhookRegistrar
     private const TOPICS = [
         'APP_UNINSTALLED',
         'APP_SUBSCRIPTIONS_UPDATE',
+        'PRODUCTS_CREATE',
+        'PRODUCTS_UPDATE',
+        'PRODUCTS_DELETE',
+        'COLLECTIONS_CREATE',
+        'COLLECTIONS_UPDATE',
+        'COLLECTIONS_DELETE',
     ];
 
     public function __construct(private readonly ShopifyService $shopify) {}

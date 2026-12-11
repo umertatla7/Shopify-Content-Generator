@@ -12,6 +12,7 @@ use App\Models\PublishingLog;
 use App\Models\ShopifyStore;
 use App\Models\StoreAnalysis;
 use App\Services\CreditService;
+use App\Services\StoreHealthScoreService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -19,7 +20,7 @@ use Inertia\Response;
 
 class DashboardController extends Controller
 {
-    public function __invoke(Request $request, CreditService $credits): Response|RedirectResponse
+    public function __invoke(Request $request, CreditService $credits, StoreHealthScoreService $healthScores): Response|RedirectResponse
     {
         if ($request->user()->isPlatformAdmin()) {
             return redirect()->route('admin.dashboard');
@@ -38,6 +39,16 @@ class DashboardController extends Controller
             ->where('status', 'completed')
             ->latest()
             ->first() : null;
+        $stores = $accountId ? ShopifyStore::query()
+            ->forAccount($accountId)
+            ->withCount(['products', 'collections', 'blogs', 'analyses'])
+            ->latest()
+            ->limit(6)
+            ->get() : collect();
+        $healthStore = $latestAnalysis?->store ?? $stores->first();
+        $currentHealth = $healthStore
+            ? $healthScores->calculate($healthStore, data_get($latestAnalysis?->response ?? [], 'homepage_report.score'))
+            : null;
 
         return Inertia::render('Dashboard', [
             'stats' => [
@@ -59,14 +70,9 @@ class DashboardController extends Controller
                 'plan_key' => $account?->plan_key ?? 'free',
                 'has_connected_store' => $accountId ? ShopifyStore::forAccount($accountId)->where('status', 'connected')->exists() : false,
             ],
-            'stores' => $accountId ? ShopifyStore::query()
-                ->forAccount($accountId)
-                ->withCount(['products', 'collections', 'blogs', 'analyses'])
-                ->latest()
-                ->limit(6)
-                ->get() : [],
+            'stores' => $stores,
             'latestAnalysis' => $latestAnalysis,
-            'scores' => $this->dashboardScores($latestAnalysis, $latestVisibilityReport),
+            'scores' => $this->dashboardScores($latestAnalysis, $latestVisibilityReport, $currentHealth),
             'blogs' => $accountId ? Blog::query()
                 ->with('store:id,name')
                 ->forAccount($accountId)
@@ -79,28 +85,23 @@ class DashboardController extends Controller
     /**
      * @return array<string, array<string, mixed>>
      */
-    private function dashboardScores(?StoreAnalysis $analysis, ?AeoGeoVisibilityReport $visibilityReport): array
+    private function dashboardScores(?StoreAnalysis $analysis, ?AeoGeoVisibilityReport $visibilityReport, ?array $currentHealth): array
     {
         $response = $analysis?->response ?? [];
-        $contentScores = collect([
-            data_get($response, 'homepage_report.score'),
-            data_get($response, 'product_page_report.score'),
-            data_get($response, 'collection_report.score'),
-            data_get($response, 'blog_report.score'),
-        ])->filter(fn (mixed $score): bool => is_numeric($score));
-
         $mobileSpeed = data_get($response, 'performance_report.mobile.score', data_get($response, 'performance_report.score'));
         $desktopSpeed = data_get($response, 'performance_report.desktop.score');
 
         return [
             'store_health' => [
-                'score' => $contentScores->isNotEmpty() ? (int) round($contentScores->average()) : null,
-                'available' => $contentScores->isNotEmpty(),
-                'homepage_score' => $this->numericScore(data_get($response, 'homepage_report.score')),
-                'product_score' => $this->numericScore(data_get($response, 'product_page_report.score')),
-                'collection_score' => $this->numericScore(data_get($response, 'collection_report.score')),
-                'blog_score' => $this->numericScore(data_get($response, 'blog_report.score')),
-                'updated_at' => $analysis?->completed_at?->toIso8601String() ?? $analysis?->updated_at?->toIso8601String(),
+                'score' => $currentHealth['score'] ?? null,
+                'available' => is_numeric($currentHealth['score'] ?? null),
+                'homepage_score' => data_get($currentHealth, 'components.homepage'),
+                'product_score' => data_get($currentHealth, 'components.products'),
+                'collection_score' => data_get($currentHealth, 'components.collections'),
+                'blog_score' => data_get($currentHealth, 'components.blogs'),
+                'counts' => $currentHealth['counts'] ?? [],
+                'methodology' => $currentHealth['methodology'] ?? null,
+                'updated_at' => $currentHealth['calculated_at'] ?? null,
             ],
             'speed' => [
                 'score' => $this->numericScore($mobileSpeed),

@@ -20,6 +20,7 @@ class StoreAnalysisService
         private readonly UsageTrackingService $usage,
         private readonly SystemSettingService $settings,
         private readonly ShopifyService $shopify,
+        private readonly StoreHealthScoreService $healthScores,
     ) {}
 
     public function analyze(ShopifyStore $store, ?User $user = null): StoreAnalysis
@@ -257,6 +258,8 @@ class StoreAnalysisService
             'Add FAQ sections and internal product links to every approved article before publishing.',
             $existingBlogs->count() < 5 ? 'Start with 10 foundational articles before moving into long-tail topics.' : 'Refresh older Shopify articles with stronger meta descriptions and product links.',
         ]));
+        $homepageScore = max(0, 100 - (count($homepageIssues) * 10));
+        $currentHealth = $this->healthScores->calculate($store, $homepageScore);
 
         $audit = [
             'niche' => $this->guessNiche($products, $collections),
@@ -273,7 +276,7 @@ class StoreAnalysisService
             'suggested_blog_categories' => ['Buying Guides', 'Comparison Guides', 'Product Care', 'Gift Guides', 'FAQs'],
             'region_specific_opportunities' => [$store->country ? "Localize examples, shipping language, and seasonal references for {$store->country}." : 'Add region-specific examples based on the target market.'],
             'homepage_report' => [
-                'score' => max(0, 100 - (count($homepageIssues) * 10)),
+                'score' => $homepageScore,
                 'url' => $homepage['url'] ?? null,
                 'status' => $homepageStatus,
                 'crawl_error' => $homepage['error'] ?? null,
@@ -294,7 +297,7 @@ class StoreAnalysisService
                 ],
             ],
             'product_page_report' => [
-                'score' => (int) round(($productDescriptionCoverage * 0.55) + ($productSeoCoverage * 0.45)),
+                'score' => data_get($currentHealth, 'components.products'),
                 'total_products' => $products->count(),
                 'description_coverage_percent' => $productDescriptionCoverage,
                 'seo_coverage_percent' => $productSeoCoverage,
@@ -306,7 +309,7 @@ class StoreAnalysisService
                 'sample_products_missing_seo' => $productsMissingSeoSample,
             ],
             'collection_report' => [
-                'score' => $collectionDescriptionCoverage,
+                'score' => data_get($currentHealth, 'components.collections'),
                 'total_collections' => $collections->count(),
                 'description_coverage_percent' => $collectionDescriptionCoverage,
                 'missing_description_count' => $collectionsMissingDescriptionCount,
@@ -315,9 +318,10 @@ class StoreAnalysisService
                 'sample_collections_missing_descriptions' => $collectionsMissingDescriptionSample,
             ],
             'blog_report' => [
-                'score' => $existingBlogs->count() < 5 ? 55 : 75,
+                'score' => data_get($currentHealth, 'components.blogs'),
                 'synced_shopify_articles' => $existingBlogs->count(),
                 'portal_blogs' => $localBlogs->count(),
+                'scored_portal_blogs' => data_get($currentHealth, 'counts.scored_blogs', 0),
                 'published_portal_blogs' => $localBlogs->where('status', 'published')->count(),
                 'issues' => $blogIssues ?: ['Blog library exists; focus on refreshes, internal links, and topical depth.'],
                 'recommendations' => $blogRecommendations,
@@ -357,6 +361,7 @@ class StoreAnalysisService
             ],
             'technical_audit' => $homepage,
             'performance_report' => $performance,
+            'content_health' => $currentHealth,
             'core_web_vitals' => $performance['mobile']['core_web_vitals'] ?? $performance['core_web_vitals'],
             'speed_issues' => array_values(array_unique(array_filter([
                 ...Arr::wrap($performance['mobile']['issues'] ?? $performance['issues'] ?? []),
@@ -370,12 +375,13 @@ class StoreAnalysisService
                 (($performance['mobile']['score'] ?? $performance['score'] ?? 100) < 90 || ($performance['desktop']['score'] ?? 100) < 90 || $speedIssues) ? 'Fix performance issues before scaling paid acquisition.' : null,
             ])),
             'methodology' => [
-                'version' => 'store-audit-v3',
+                'version' => 'store-audit-v4',
                 'score_type' => 'rule_based_content_readiness',
                 'official_search_engine_metric' => false,
                 'shopify_last_synced_at' => $store->last_synced_at?->toIso8601String(),
                 'generated_at' => now()->toIso8601String(),
                 'data_status' => $this->dataStatus($store),
+                'health_score_methodology' => $currentHealth['methodology'],
                 'limitations' => [
                     'Content-readiness scores do not predict rankings, traffic, sales, indexing, or citations.',
                     'AI interpretations require merchant review; Shopify counts and crawl measurements remain deterministic.',
@@ -402,6 +408,7 @@ class StoreAnalysisService
             'technical_audit',
             'performance_report',
             'core_web_vitals',
+            'content_health',
             'advanced_audit',
             'methodology',
         ];
@@ -415,6 +422,7 @@ class StoreAnalysisService
         $collections = $audit['collection_report'] ?? [];
         $technical = $audit['technical_audit'] ?? [];
         $mobile = $audit['performance_report']['mobile'] ?? [];
+        $blogs = $audit['blog_report'] ?? [];
 
         $httpStatus = $homepage['status'] ?? null;
         $homepageReachable = is_numeric($httpStatus)
@@ -426,6 +434,8 @@ class StoreAnalysisService
         $h1Count = (int) ($homepageMetrics['h1_count'] ?? 0);
         $productTotal = (int) ($products['total_products'] ?? 0);
         $collectionTotal = (int) ($collections['total_collections'] ?? 0);
+        $blogTotal = (int) ($blogs['portal_blogs'] ?? 0);
+        $scoredBlogTotal = (int) ($blogs['scored_portal_blogs'] ?? 0);
 
         $groups = [
             [
@@ -528,6 +538,25 @@ class StoreAnalysisService
                 ],
             ],
             [
+                'id' => 'content_quality',
+                'label' => 'Content quality scores',
+                'description' => 'Measures the same current product, collection, and blog quality signals shown in Content Optimization.',
+                'checks' => [
+                    $this->qualityScoreAuditCheck('product_quality', 'Average product quality', $productTotal, $products['score'] ?? null, 'Complete product copy, metadata, keyword coverage, media, tags, and URL handles.'),
+                    $this->qualityScoreAuditCheck('collection_quality', 'Average collection quality', $collectionTotal, $collections['score'] ?? null, 'Complete collection descriptions, metadata, images, and URL handles.'),
+                    $this->qualityScoreAuditCheck('blog_quality', 'Average blog SEO quality', $scoredBlogTotal, $blogs['score'] ?? null, 'Improve the lowest-scoring articles in Content Optimization.'),
+                    $this->auditCheck(
+                        'blog_score_coverage',
+                        'All portal blogs have a current SEO score',
+                        $blogTotal === 0 ? 'not_tested' : ($scoredBlogTotal === $blogTotal ? 'passed' : 'warning'),
+                        'medium',
+                        $blogTotal === 0 ? 'No portal blogs are available.' : "{$scoredBlogTotal} of {$blogTotal} portal blogs have a saved SEO score.",
+                        $blogTotal === 0 || $scoredBlogTotal === $blogTotal ? 'No action needed.' : 'Open and save unscored articles so their SEO checklist is recalculated.',
+                        'Content Optimization'
+                    ),
+                ],
+            ],
+            [
                 'id' => 'structured_data',
                 'label' => 'Structured data and international SEO',
                 'description' => 'These require representative page crawling and schema validation before the app can report results.',
@@ -577,6 +606,18 @@ class StoreAnalysisService
         $status = $coverage >= 95 ? 'passed' : ($coverage >= 70 ? 'warning' : 'failed');
 
         return $this->auditCheck($id, $label, $status, $coverage < 70 ? 'high' : 'medium', "Coverage: {$coverage}% across {$total} synced records.", $status === 'passed' ? 'Maintain unique, useful content as the catalog changes.' : $recommendation, 'Shopify catalog sync');
+    }
+
+    private function qualityScoreAuditCheck(string $id, string $label, int $total, mixed $score, string $recommendation): array
+    {
+        if ($total === 0 || ! is_numeric($score)) {
+            return $this->auditCheck($id, $label, 'not_tested', 'medium', 'No scored records are available for this check.', 'Sync or create content, then run the audit again.', 'Content Optimization');
+        }
+
+        $score = max(0, min(100, (int) round((float) $score)));
+        $status = $score >= 80 ? 'passed' : ($score >= 50 ? 'warning' : 'failed');
+
+        return $this->auditCheck($id, $label, $status, $score < 50 ? 'high' : 'medium', "Average score: {$score}/100 across {$total} scored records.", $status === 'passed' ? 'Maintain quality as content changes.' : $recommendation, 'Content Optimization');
     }
 
     private function thresholdAuditCheck(string $id, string $label, mixed $value, int $goodMaximum, int $warningMaximum, string $unit, string $recommendation): array

@@ -282,10 +282,7 @@ const formatBytes = (bytes) => {
                     <button v-if="!isAuditMode && canShowConnectButton" class="btn btn-primary" type="button" @click="showConnectForm = !showConnectForm">
                         <span>{{ showConnectForm ? 'Close store form' : 'Connect store' }}</span>
                     </button>
-                    <Link v-if="isAuditMode" href="/stores" class="btn btn-secondary">
-                        Store center
-                    </Link>
-                    <Link v-else-if="catalogSynced" href="/store-audit" class="btn btn-secondary">
+                    <Link v-if="!isAuditMode && catalogSynced" href="/store-audit" class="btn btn-secondary">
                         Store audit
                     </Link>
                     <Link href="/billing" class="btn btn-secondary">
@@ -374,11 +371,17 @@ const formatBytes = (bytes) => {
                             : 'Run the first audit to see prioritized fixes.' }}
                     </p>
                 </div>
-                <button v-if="primaryStore" class="btn btn-primary" type="button" :disabled="auditRunning" @click="analyze(primaryStore)">
-                    <RefreshCw v-if="auditRunning" class="size-4 animate-spin" />
-                    <Brain v-else class="size-4" />
-                    {{ auditRunning ? 'Audit running' : (primaryStore.latest_analysis ? 'Refresh audit' : 'Run audit') }}
-                </button>
+                <div v-if="primaryStore" class="flex flex-wrap gap-2">
+                    <button class="btn btn-secondary" type="button" @click="sync(primaryStore)">
+                        <RefreshCw class="size-4" />
+                        Sync new data
+                    </button>
+                    <button class="btn btn-primary" type="button" :disabled="auditRunning" @click="analyze(primaryStore)">
+                        <RefreshCw v-if="auditRunning" class="size-4 animate-spin" />
+                        <Brain v-else class="size-4" />
+                        {{ auditRunning ? 'Audit running' : (primaryStore.latest_analysis ? 'Refresh audit' : 'Run audit') }}
+                    </button>
+                </div>
             </section>
 
             <section v-if="showConnectForm" class="panel max-w-2xl">
@@ -573,7 +576,8 @@ const formatBytes = (bytes) => {
                                         <details class="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs text-zinc-700">
                                             <summary class="cursor-pointer font-semibold">Data quality and methodology</summary>
                                             <p class="mt-2 leading-5">Shopify sync and crawl data are measured; AI only explains the findings. Scores are readiness indicators, not ranking or sales forecasts.</p>
-                                            <p class="mt-1 font-semibold">Data: {{ analysisResponse(store).methodology?.data_status || 'not synced' }} · {{ analysisResponse(store).methodology?.version || 'store-audit-v3' }}</p>
+                                            <p v-if="analysisResponse(store).methodology?.health_score_methodology" class="mt-1 leading-5">{{ analysisResponse(store).methodology.health_score_methodology }}</p>
+                                            <p class="mt-1 font-semibold">Data: {{ analysisResponse(store).methodology?.data_status || 'not synced' }} · {{ analysisResponse(store).methodology?.version || 'store-audit-v4' }}</p>
                                         </details>
 
                                         <section v-if="advancedAudit(store).groups?.length" class="overflow-hidden rounded-xl border border-indigo-200 bg-gradient-to-br from-slate-950 via-indigo-950 to-violet-950 text-white shadow-sm">

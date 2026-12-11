@@ -1,12 +1,12 @@
 <script setup>
 import { computed, ref } from 'vue';
-import { Head, Link, router } from '@inertiajs/vue3';
+import { Head, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import ContentOptimizationTabs from '@/Components/ContentOptimizationTabs.vue';
 import PerformanceMeter from '@/Components/PerformanceMeter.vue';
 import ScoreRing from '@/Components/ScoreRing.vue';
 import TablePagination from '@/Components/TablePagination.vue';
-import { Check, CircleAlert, ExternalLink, ImageIcon, LoaderCircle, RefreshCw, Search, Sparkles, Tag, UploadCloud, WandSparkles, X } from 'lucide-vue-next';
+import { Check, CircleAlert, ExternalLink, ImageIcon, LoaderCircle, Search, Sparkles, Tag, UploadCloud, WandSparkles, X } from 'lucide-vue-next';
 
 const props = defineProps({ products: Object, filters: Object, credits: Object, planUsage: Object, productCreditCosts: Object, stores: Array, primaryStore: Object, filterOptions: Object, searchResearchConfigured: Boolean });
 const selected = ref(null);
@@ -18,7 +18,6 @@ const contentError = ref('');
 const contentStatus = ref('');
 const generatingContent = ref(false);
 const pushingContent = ref(false);
-const syncingStore = ref(false);
 const contentForm = ref({ base_title: '', base_description: '', description_style: 'balanced', use_search_research: false, research_query: '', generated_title: '', generated_description: '', generated_seo_title: '', generated_seo_description: '', handle: '' });
 const filters = ref({ search: props.filters.search ?? '', store: props.filters.store ?? '', status: props.filters.status ?? '', type: props.filters.type ?? '', vendor: props.filters.vendor ?? '', per_page: Number(props.filters.per_page ?? props.products.per_page ?? 15) });
 
@@ -112,7 +111,6 @@ const applyFix = (key) => {
     contentStatus.value = 'Suggestion applied. Review the updated field before pushing it to Shopify.';
 };
 const fixAvailableIssues = () => selectedAnalysis.value.checks.filter((check) => !check.passed && check.fixable).forEach((check) => applyFix(check.key));
-const syncStore = () => { if (!props.primaryStore?.id) return; syncingStore.value = true; router.post(`/stores/${props.primaryStore.id}/sync`, {}, { preserveScroll: true, onFinish: () => syncingStore.value = false }); };
 const generateContent = async () => {
     if (!selected.value || !hasEnoughCredits.value) return;
     contentError.value = ''; contentStatus.value = ''; generatingContent.value = true;
@@ -140,7 +138,7 @@ const pushContent = async (publish = false) => {
         <section class="panel overflow-hidden">
             <div class="panel-header flex flex-wrap items-center justify-between gap-3">
                 <div><h2 class="text-base font-black text-zinc-950">Products</h2><p class="text-xs text-zinc-500">{{ productCountLabel }} · Review scores, improve content, and push approved changes to Shopify.</p></div>
-                <div class="flex flex-wrap items-center gap-2"><div v-if="productMetric" class="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-700">{{ productMetric.used }}/{{ productMetric.limit ?? 'Unlimited' }} generations used</div><button v-if="props.primaryStore?.id" class="btn btn-secondary" type="button" :disabled="syncingStore" @click="syncStore"><LoaderCircle v-if="syncingStore" class="size-4 animate-spin" /><RefreshCw v-else class="size-4" />Sync Shopify</button><Link href="/stores" class="btn btn-secondary">Store center</Link></div>
+                <div v-if="productMetric" class="rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-xs font-semibold text-zinc-700">{{ productMetric.used }}/{{ productMetric.limit ?? 'Unlimited' }} generations used</div>
             </div>
             <div class="panel-body border-b border-zinc-200"><div class="grid gap-3 lg:grid-cols-[1.5fr_repeat(4,1fr)_auto]"><div><label>Search</label><div class="relative"><Search class="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-zinc-400" /><input v-model="filters.search" class="pl-9" placeholder="Search products" @keyup.enter="applyFilters" /></div></div><div><label>Store</label><select v-model="filters.store"><option value="">All stores</option><option v-for="store in props.stores" :key="store.id" :value="store.id">{{ store.name }}</option></select></div><div><label>Status</label><select v-model="filters.status"><option value="">Any status</option><option v-for="status in props.filterOptions.statuses" :key="status" :value="status">{{ status }}</option></select></div><div><label>Type</label><select v-model="filters.type"><option value="">Any type</option><option v-for="type in props.filterOptions.types" :key="type" :value="type">{{ type }}</option></select></div><div><label>Vendor</label><select v-model="filters.vendor"><option value="">Any vendor</option><option v-for="vendor in props.filterOptions.vendors" :key="vendor" :value="vendor">{{ vendor }}</option></select></div><div class="flex items-end gap-2"><button class="btn btn-primary" type="button" @click="applyFilters">Apply</button><button class="btn btn-secondary" type="button" @click="resetFilters">Reset</button></div></div></div>
             <div class="table-wrap"><table class="data-table"><thead><tr><th class="w-24">Score</th><th>Product</th><th>Primary keyword</th><th>Type & vendor</th><th>Status</th><th>Optimization</th><th class="w-32">Actions</th></tr></thead><tbody><tr v-for="product in props.products.data" :key="product.id" class="cursor-pointer hover:bg-teal-50/40" @click="openProduct(product)"><td><ScoreRing :score="analyzeProduct(product).score" :size="58" :stroke-width="7" label="Product SEO score" /></td><td><div class="flex items-center gap-3"><img v-if="product.image_url" :src="product.image_url" :alt="product.title" class="size-14 rounded-lg border border-zinc-200 object-cover" /><div v-else class="grid size-14 place-items-center rounded-lg border border-dashed border-zinc-300"><ImageIcon class="size-5 text-zinc-400" /></div><div><div class="max-w-md font-bold text-zinc-950">{{ product.title }}</div><div class="mt-1 text-xs text-zinc-500">{{ product.handle || 'No URL handle' }} · {{ (product.tags || []).length }} tags</div></div></div></td><td><span class="rounded-full bg-violet-50 px-2.5 py-1 text-xs font-bold text-violet-700">{{ deriveKeyword(product) || 'Add keyword' }}</span></td><td><div class="text-sm font-semibold text-zinc-800">{{ product.product_type || 'No type' }}</div><div class="text-xs text-zinc-500">{{ product.vendor || 'No vendor' }}</div></td><td><span class="badge" :class="`badge-${product.status || 'draft'}`">{{ product.status || 'unknown' }}</span></td><td><span class="badge" :class="contentBadgeClass(product)">{{ productContentState(product) }}</span></td><td @click.stop><div class="flex gap-2"><button class="btn btn-secondary" type="button" @click="openProduct(product)">Optimize</button><a v-if="productUrl(product)" class="btn btn-secondary !px-2" :href="productUrl(product)" target="_blank" rel="noreferrer"><ExternalLink class="size-4" /></a></div></td></tr><tr v-if="!props.products.data.length"><td colspan="7" class="text-zinc-500">No products match the current filters.</td></tr></tbody></table></div>

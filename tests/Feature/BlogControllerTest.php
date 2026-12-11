@@ -200,8 +200,10 @@ class BlogControllerTest extends TestCase
             ->assertOk()
             ->assertInertia(fn (Assert $page) => $page
                 ->component('Dashboard')
-                ->where('scores.store_health.score', 75)
+                ->where('scores.store_health.score', 64)
                 ->where('scores.store_health.available', true)
+                ->where('scores.store_health.blog_score', 91)
+                ->where('scores.store_health.counts.scored_blogs', 1)
                 ->where('scores.speed.score', 58)
                 ->where('scores.speed.desktop_score', 84)
                 ->where('scores.ai_visibility.score', 67)

@@ -21,10 +21,10 @@ const planAccess = computed(() => page.props.auth?.plan_access ?? page.props.aut
 const primaryStore = computed(() => props.stores?.[0] ?? null);
 
 const tools = computed(() => [
-    { label: 'Store', help: 'View and refresh Shopify data.', href: '/stores', icon: ShoppingBag, available: true },
     { label: 'Store Audit', help: 'Find SEO and storefront issues.', href: '/store-audit', icon: Search, available: Boolean(planAccess.value.store_audit) },
+    { label: 'AI Blog Studio', help: 'Research and create useful articles for your customers.', href: '/topics', icon: Lightbulb, available: Boolean(planAccess.value.topics) },
+    { label: 'AI Content Optimization', help: 'Improve blogs, products, and collections.', href: '/blogs', icon: FileText, available: Boolean(planAccess.value.blogs || planAccess.value.products || planAccess.value.collections) },
     { label: 'AI Visibility', help: 'See how well AI answers cover your store.', href: '/ai-visibility', icon: Bot, available: Boolean(planAccess.value.ai_visibility) },
-    { label: 'Blog Ideas', help: 'Create useful topics for your customers.', href: '/topics', icon: Lightbulb, available: Boolean(planAccess.value.topics) },
 ]);
 
 const toolHref = (tool) => tool.available ? tool.href : '/billing';
@@ -33,7 +33,7 @@ const scoreCards = computed(() => [
         key: 'store_health',
         title: 'Store health',
         eyebrow: 'SEO performance',
-        description: 'A combined view of homepage, product, collection, and blog health.',
+        description: 'A live average of the available homepage, product, collection, and blog quality pillars.',
         href: '/store-audit',
         cta: 'Review audit',
         icon: Gauge,
@@ -87,12 +87,12 @@ const scoreCards = computed(() => [
                 <div class="p-5 sm:p-7">
                     <div class="flex flex-col gap-5 sm:flex-row sm:items-center sm:justify-between">
                         <div>
-                            <p class="text-xs font-black uppercase tracking-[0.22em] text-teal-700">{{ primaryStore?.name ?? 'Your Shopify store' }}</p>
-                            <h2 id="dashboard-heading" class="mt-2 text-3xl font-black tracking-tight text-zinc-950">Your growth command center</h2>
+                            <p class="text-xs font-bold uppercase tracking-[0.22em] text-teal-700">{{ primaryStore?.name ?? 'Your Shopify store' }}</p>
+                            <h2 id="dashboard-heading" class="mt-2 text-3xl font-bold tracking-tight text-zinc-950">Your growth command center</h2>
                             <p class="mt-2 max-w-2xl text-sm leading-6 text-zinc-600">Track SEO health, storefront speed, AI visibility, and content quality from one clear workspace.</p>
                         </div>
-                        <Link href="/stores" class="btn btn-primary shrink-0">
-                            View store
+                        <Link href="/store-audit" class="btn btn-primary shrink-0">
+                            Review store audit
                             <ArrowRight class="size-4" aria-hidden="true" />
                         </Link>
                     </div>
@@ -117,10 +117,10 @@ const scoreCards = computed(() => [
             <section aria-labelledby="performance-heading">
                 <div class="mb-3 flex items-end justify-between gap-4">
                     <div>
-                        <p class="text-xs font-black uppercase tracking-[0.2em] text-teal-700">Latest measurements</p>
-                        <h2 id="performance-heading" class="mt-1 text-xl font-black text-zinc-950">Performance overview</h2>
+                        <p class="text-xs font-bold uppercase tracking-[0.2em] text-teal-700">Latest measurements</p>
+                        <h2 id="performance-heading" class="mt-1 text-xl font-bold text-zinc-950">Performance overview</h2>
                     </div>
-                    <span class="hidden text-xs text-zinc-500 sm:block">Scores update after each analysis</span>
+                    <span class="hidden text-xs text-zinc-500 sm:block">Content health recalculates from current saved data</span>
                 </div>
 
                 <div class="grid gap-4 lg:grid-cols-3">
@@ -130,8 +130,8 @@ const scoreCards = computed(() => [
                                 <component :is="card.icon" class="size-5" aria-hidden="true" />
                             </div>
                             <div>
-                                <p class="text-[11px] font-black uppercase tracking-[0.16em] text-teal-700">{{ card.eyebrow }}</p>
-                                <h3 class="mt-1 text-lg font-black text-zinc-950">{{ card.title }}</h3>
+                                <p class="text-[11px] font-bold uppercase tracking-[0.16em] text-teal-700">{{ card.eyebrow }}</p>
+                                <h3 class="mt-1 text-lg font-bold text-zinc-950">{{ card.title }}</h3>
                             </div>
                         </div>
 
@@ -141,15 +141,24 @@ const scoreCards = computed(() => [
                             <dl class="mt-4 grid grid-cols-2 gap-2">
                                 <div v-for="detail in card.details.filter((item) => item[1] !== null && item[1] !== undefined)" :key="detail[0]" class="rounded-xl bg-zinc-50 px-3 py-2.5">
                                     <dt class="text-xs font-semibold text-zinc-500">{{ detail[0] }}</dt>
-                                    <dd class="mt-1 text-base font-black text-zinc-950">{{ detail[1] }}/100</dd>
+                                    <dd class="mt-1 text-base font-bold text-zinc-950">{{ detail[1] }}/100</dd>
                                 </div>
                             </dl>
+                            <details v-if="card.key === 'store_health' && card.data.methodology" class="mt-3 rounded-xl border border-zinc-200 bg-white px-3 py-2 text-left">
+                                <summary class="cursor-pointer text-xs font-semibold text-teal-800">How this score is calculated</summary>
+                                <p class="mt-2 text-xs leading-5 text-zinc-600">{{ card.data.methodology }}</p>
+                                <p class="mt-2 text-xs text-zinc-500">
+                                    Current data: {{ card.data.counts?.products ?? 0 }} products,
+                                    {{ card.data.counts?.collections ?? 0 }} collections, and
+                                    {{ card.data.counts?.scored_blogs ?? 0 }} scored blogs.
+                                </p>
+                            </details>
                         </div>
                         <div v-else class="flex flex-1 flex-col items-center justify-center p-7 text-center">
                             <div class="grid size-20 place-items-center rounded-full border-8 border-zinc-100 text-zinc-400">
                                 <component :is="card.icon" class="size-7" aria-hidden="true" />
                             </div>
-                            <h4 class="mt-5 font-black text-zinc-950">No score yet</h4>
+                            <h4 class="mt-5 font-bold text-zinc-950">No score yet</h4>
                             <p class="mt-2 max-w-xs text-sm leading-6 text-zinc-600">Run the relevant analysis to create a measured score for this store.</p>
                         </div>
 

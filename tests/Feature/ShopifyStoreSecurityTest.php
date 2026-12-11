@@ -183,10 +183,10 @@ class ShopifyStoreSecurityTest extends TestCase
         $this->assertCount(10, $response['product_page_report']['sample_products_missing_descriptions']);
         $this->assertSame(11, $response['collection_report']['missing_description_count']);
         $this->assertCount(10, $response['collection_report']['sample_collections_missing_descriptions']);
-        $this->assertSame('store-audit-v3', $response['methodology']['version']);
+        $this->assertSame('store-audit-v4', $response['methodology']['version']);
         $this->assertSame('current', $response['methodology']['data_status']);
         $this->assertFalse($response['aeo_report']['official_platform_metric']);
-        $this->assertSame(4, count($response['advanced_audit']['groups']));
+        $this->assertSame(5, count($response['advanced_audit']['groups']));
         $this->assertGreaterThan(0, $response['advanced_audit']['summary']['measured_checks']);
         $this->assertGreaterThan(0, $response['advanced_audit']['summary']['planned_checks']);
         $this->assertSame(

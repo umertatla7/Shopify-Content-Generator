@@ -6,9 +6,7 @@ import {
     Bot,
     Telescope,
     BarChart3,
-    CalendarClock,
     FileText,
-    LineChart,
     Lightbulb,
     LifeBuoy,
     LogOut,
@@ -80,17 +78,14 @@ watch(sidebarCollapsed, (value) => {
 });
 
 const customerItems = computed(() => [
-    { href: '/dashboard', label: 'Dashboard', section: 'Overview', icon: BarChart3, show: true, locked: false },
-    { href: '/stores', label: 'Store', section: 'Overview', icon: ShoppingBag, show: permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: false },
-    { href: '/store-audit', label: 'Store Audit', section: 'Overview', icon: ShoppingBag, show: true, locked: !planAccess.value.store_audit },
-    { href: '/billing', label: 'Billing', section: 'Overview', icon: CreditCard, show: permissions.value['billing.manage'] || permissions.value['stores.manage'], locked: false },
-    { href: '/topics', label: 'AI Blog Generation', section: 'Content', icon: Lightbulb, show: permissions.value['topics.manage'], locked: !planAccess.value.topics },
-    { href: '/blogs', activePrefixes: ['/blogs', '/products', '/collections'], label: 'Content Optimization', section: 'Content', icon: FileText, show: permissions.value['blogs.edit'] || permissions.value['blogs.approve'] || permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: !planAccess.value.blogs && !planAccess.value.products && !planAccess.value.collections },
-    { href: '/blogs?status=scheduled', label: 'Schedule', section: 'Content', icon: CalendarClock, show: permissions.value['blogs.approve'], locked: !planAccess.value.schedule },
-    { href: '/rank-tracking', label: 'Keyword Tracking', section: 'Growth', icon: LineChart, show: true, locked: !planAccess.value.rank_tracking },
-    { href: '/ai-visibility', label: 'AI Visibility', section: 'Growth', icon: Bot, show: true, locked: !planAccess.value.ai_visibility },
-    { href: '/competitors', label: 'Competitors', section: 'Growth', icon: Telescope, show: true, locked: !planAccess.value.competitors },
-    { href: '/help', label: 'Support', section: 'Help', icon: LifeBuoy, show: true, locked: false },
+    { href: '/dashboard', label: 'Dashboard', section: 'Workspace', icon: BarChart3, show: true, locked: false },
+    { href: '/store-audit', label: 'Store Audit', section: 'Workspace', icon: ShoppingBag, show: true, locked: !planAccess.value.store_audit },
+    { href: '/topics', label: 'AI Blog Studio', section: 'Workspace', icon: Lightbulb, show: permissions.value['topics.manage'], locked: !planAccess.value.topics },
+    { href: '/blogs', activePrefixes: ['/blogs', '/products', '/collections'], label: 'AI Content Optimization', section: 'Workspace', icon: FileText, show: permissions.value['blogs.edit'] || permissions.value['blogs.approve'] || permissions.value['stores.view'] || permissions.value['stores.manage'] || permissions.value['stores.sync'], locked: !planAccess.value.blogs && !planAccess.value.products && !planAccess.value.collections },
+    { href: '/ai-visibility', label: 'AI Visibility', section: 'Workspace', icon: Bot, show: true, locked: !planAccess.value.ai_visibility },
+    { href: '/competitors', label: 'Competitors', section: 'Workspace', icon: Telescope, show: true, locked: !planAccess.value.competitors },
+    { href: '/billing', label: 'Billing', section: 'More', icon: CreditCard, show: permissions.value['billing.manage'] || permissions.value['stores.manage'], locked: false },
+    { href: '/help', label: 'Support', section: 'More', icon: LifeBuoy, show: true, locked: false },
 ]);
 
 const preSyncAllowedHrefs = new Set(['/stores', '/billing', '/help']);
@@ -160,7 +155,7 @@ const navGroups = computed(() => {
         baseItems = baseItems.filter((item) => item.href === '/help');
     }
 
-    const order = ['Overview', 'Content', 'Growth', 'Help'];
+    const order = ['Workspace', 'More'];
 
     return order
         .map((label) => ({
@@ -175,12 +170,9 @@ const embeddedNavItems = computed(() => customerItems.value
     .map((item) => ({
         ...item,
         label: ({
-            '/stores': 'Store',
-            '/store-audit': 'Audit',
-            '/topics': 'Blog Studio',
-            '/blogs': 'Content',
-            '/blogs?status=scheduled': 'Schedule',
-            '/rank-tracking': 'Keywords',
+            '/store-audit': 'Store Audit',
+            '/topics': 'AI Blog Studio',
+            '/blogs': 'AI Content Optimization',
             '/ai-visibility': 'AI Visibility',
             '/competitors': 'Competitors',
             '/billing': 'Billing',
