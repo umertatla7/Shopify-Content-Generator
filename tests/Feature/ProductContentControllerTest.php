@@ -60,14 +60,22 @@ class ProductContentControllerTest extends TestCase
             'status' => 'draft',
         ]);
 
-        $this->mock(ShopifyService::class, function ($mock): void {
+        $this->mock(ShopifyService::class, function ($mock) use ($product): void {
             $mock->shouldReceive('normalizeDomain')
                 ->andReturn('');
             $mock->shouldReceive('updateProductContent')
                 ->once()
+                ->withArgs(function (Product $updatedProduct, array $content) use ($product): bool {
+                    return $updatedProduct->is($product)
+                        && $content['handle'] === 'updated-product'
+                        && $content['tags'] === ['Snowboard', 'Winter']
+                        && $content['publish'] === false;
+                })
                 ->andReturn([
                     'title' => 'Updated product',
+                    'handle' => 'updated-product',
                     'descriptionHtml' => '<p>Updated description.</p>',
+                    'tags' => ['Snowboard', 'Winter'],
                     'status' => 'DRAFT',
                 ]);
         });
@@ -77,6 +85,8 @@ class ProductContentControllerTest extends TestCase
             'generated_description' => '<p>Updated description.</p>',
             'generated_seo_title' => 'SEO title',
             'generated_seo_description' => 'SEO description',
+            'handle' => 'updated-product',
+            'tags' => ['Snowboard', 'Winter'],
             'publish' => false,
         ]);
 
@@ -89,6 +99,8 @@ class ProductContentControllerTest extends TestCase
         $this->assertSame('<p>Updated description.</p>', $product->generated_description);
         $this->assertSame('SEO title', $product->generated_seo_title);
         $this->assertSame('SEO description', $product->generated_seo_description);
+        $this->assertSame('updated-product', $product->handle);
+        $this->assertSame(['Snowboard', 'Winter'], $product->tags);
         $this->assertNull($product->shopify_content_push_error);
         $this->assertNotNull($product->shopify_content_pushed_at);
     }

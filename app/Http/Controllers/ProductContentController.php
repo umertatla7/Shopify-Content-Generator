@@ -3,9 +3,9 @@
 namespace App\Http\Controllers;
 
 use App\Models\Product;
+use App\Services\CommercialAccessService;
 use App\Services\PlanLimitService;
 use App\Services\ProductContentService;
-use App\Services\CommercialAccessService;
 use App\Services\Shopify\ShopifyService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -48,6 +48,9 @@ class ProductContentController extends Controller
             'generated_description' => ['required', 'string', 'max:20000'],
             'generated_seo_title' => ['nullable', 'string', 'max:255'],
             'generated_seo_description' => ['nullable', 'string', 'max:500'],
+            'handle' => ['nullable', 'string', 'max:255'],
+            'tags' => ['nullable', 'array', 'max:50'],
+            'tags.*' => ['string', 'max:255'],
             'publish' => ['sometimes', 'boolean'],
         ]);
 
@@ -56,6 +59,8 @@ class ProductContentController extends Controller
             'generated_description' => $validated['generated_description'],
             'generated_seo_title' => $validated['generated_seo_title'] ?? null,
             'generated_seo_description' => $validated['generated_seo_description'] ?? null,
+            'handle' => $validated['handle'] ?? $product->handle,
+            'tags' => $validated['tags'] ?? $product->tags,
             'shopify_content_push_error' => null,
         ]);
 
@@ -65,6 +70,8 @@ class ProductContentController extends Controller
                 'description_html' => $validated['generated_description'],
                 'seo_title' => $validated['generated_seo_title'] ?? null,
                 'seo_description' => $validated['generated_seo_description'] ?? null,
+                'handle' => $validated['handle'] ?? null,
+                'tags' => $validated['tags'] ?? null,
                 'publish' => (bool) ($validated['publish'] ?? false),
             ]);
 

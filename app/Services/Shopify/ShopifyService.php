@@ -362,6 +362,8 @@ GRAPHQL, [
                 'id' => $this->toGid($product->shopify_product_id, 'Product'),
                 'status' => ! empty($content['publish']) ? 'ACTIVE' : null,
                 'title' => $content['title'] ?? null,
+                'handle' => $content['handle'] ?? null,
+                'tags' => $content['tags'] ?? null,
                 'descriptionHtml' => HtmlSanitizer::clean($content['description_html'] ?? null),
                 'seo' => array_filter([
                     'title' => $content['seo_title'] ?? null,
