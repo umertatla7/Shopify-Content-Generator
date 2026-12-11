@@ -6,6 +6,7 @@ use App\Models\SystemSetting;
 use App\Models\User;
 use App\Services\AI\OpenAIProviderService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Facades\Http;
 use Inertia\Testing\AssertableInertia as Assert;
 use Tests\TestCase;
@@ -102,5 +103,81 @@ class AdminSettingsControllerTest extends TestCase
             && ! isset($request['max_tokens'])
             && ! isset($request['temperature'])
             && $request['response_format'] === ['type' => 'json_object']);
+    }
+
+    public function test_platform_admin_can_change_their_own_password(): void
+    {
+        $admin = User::factory()->create([
+            'global_role' => 'super_admin',
+            'password' => 'Old-Admin-Password1!',
+            'remember_token' => 'old-token',
+        ]);
+
+        $this->actingAs($admin)
+            ->from('/admin/settings')
+            ->patch('/admin/settings/password', [
+                'current_password' => 'Old-Admin-Password1!',
+                'password' => 'New-Secure-Admin2!',
+                'password_confirmation' => 'New-Secure-Admin2!',
+            ])
+            ->assertRedirect('/admin/settings')
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('status', 'Your admin password has been changed.');
+
+        $admin->refresh();
+
+        $this->assertTrue(Hash::check('New-Secure-Admin2!', $admin->password));
+        $this->assertNotSame('old-token', $admin->remember_token);
+    }
+
+    public function test_admin_password_change_requires_the_correct_current_password(): void
+    {
+        $admin = User::factory()->create([
+            'global_role' => 'super_admin',
+            'password' => 'Old-Admin-Password1!',
+        ]);
+
+        $this->actingAs($admin)
+            ->from('/admin/settings')
+            ->patch('/admin/settings/password', [
+                'current_password' => 'Wrong-Admin-Password1!',
+                'password' => 'New-Secure-Admin2!',
+                'password_confirmation' => 'New-Secure-Admin2!',
+            ])
+            ->assertRedirect('/admin/settings')
+            ->assertSessionHasErrors('current_password');
+
+        $this->assertTrue(Hash::check('Old-Admin-Password1!', $admin->fresh()->password));
+    }
+
+    public function test_admin_password_change_rejects_a_weak_password(): void
+    {
+        $admin = User::factory()->create([
+            'global_role' => 'super_admin',
+            'password' => 'Old-Admin-Password1!',
+        ]);
+
+        $this->actingAs($admin)
+            ->from('/admin/settings')
+            ->patch('/admin/settings/password', [
+                'current_password' => 'Old-Admin-Password1!',
+                'password' => 'password',
+                'password_confirmation' => 'password',
+            ])
+            ->assertRedirect('/admin/settings')
+            ->assertSessionHasErrors('password');
+    }
+
+    public function test_non_admin_cannot_use_the_admin_password_change_endpoint(): void
+    {
+        $user = User::factory()->create(['global_role' => 'user']);
+
+        $this->actingAs($user)
+            ->patch('/admin/settings/password', [
+                'current_password' => 'password',
+                'password' => 'New-Secure-Admin2!',
+                'password_confirmation' => 'New-Secure-Admin2!',
+            ])
+            ->assertForbidden();
     }
 }

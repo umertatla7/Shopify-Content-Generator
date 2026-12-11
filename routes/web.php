@@ -92,6 +92,9 @@ Route::middleware('auth')->group(function (): void {
         Route::patch('/plans/{plan}', [AdminPlanController::class, 'update'])->name('plans.update');
         Route::get('/settings', [AdminSettingsController::class, 'index'])->name('settings.index');
         Route::post('/settings', [AdminSettingsController::class, 'update'])->name('settings.update');
+        Route::patch('/settings/password', [AdminSettingsController::class, 'updatePassword'])
+            ->middleware('throttle:5,1')
+            ->name('settings.password.update');
         Route::get('/stores', [AdminStoreController::class, 'index'])->name('stores.index');
         Route::get('/stores/{store}', [AdminStoreController::class, 'show'])->name('stores.show');
         Route::get('/topics', [AdminTopicController::class, 'index'])->name('topics.index');

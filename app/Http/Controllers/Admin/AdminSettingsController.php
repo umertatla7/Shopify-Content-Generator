@@ -6,7 +6,9 @@ use App\Http\Controllers\Controller;
 use App\Services\SystemSettingService;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
 use Inertia\Response;
 
@@ -70,6 +72,28 @@ class AdminSettingsController extends Controller
         }
 
         return back()->with('status', 'Provider settings saved.');
+    }
+
+    public function updatePassword(Request $request): RedirectResponse
+    {
+        abort_unless($request->user()->isPlatformAdmin(), 403);
+
+        $validated = $request->validate([
+            'current_password' => ['required', 'current_password:web'],
+            'password' => [
+                'required',
+                'confirmed',
+                'different:current_password',
+                Password::min(12)->mixedCase()->letters()->numbers()->symbols(),
+            ],
+        ]);
+
+        $request->user()->forceFill([
+            'password' => $validated['password'],
+            'remember_token' => Str::random(60),
+        ])->save();
+
+        return back()->with('status', 'Your admin password has been changed.');
     }
 
     private function definitions(): array
