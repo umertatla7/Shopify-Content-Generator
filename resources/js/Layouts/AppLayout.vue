@@ -170,6 +170,23 @@ const navGroups = computed(() => {
         .filter((group) => group.items.length);
 });
 const mobileItems = computed(() => navGroups.value.flatMap((group) => group.items));
+const embeddedNavItems = computed(() => customerItems.value
+    .filter((item) => item.show && item.href !== '/dashboard')
+    .map((item) => ({
+        ...item,
+        label: ({
+            '/stores': 'Store',
+            '/store-audit': 'Audit',
+            '/topics': 'Blog Studio',
+            '/blogs': 'Content',
+            '/blogs?status=scheduled': 'Schedule',
+            '/rank-tracking': 'Keywords',
+            '/ai-visibility': 'AI Visibility',
+            '/competitors': 'Competitors',
+            '/billing': 'Billing',
+            '/help': 'Support',
+        })[item.href] ?? item.label,
+    })));
 
 const isActive = (href) => {
     const path = window.location.pathname + window.location.search;
@@ -188,10 +205,20 @@ const logout = () => router.delete('/logout');
 
 <template>
     <div class="min-h-screen bg-zinc-50">
+        <s-app-nav v-if="shopify.embedded && !isAdmin">
+            <s-link :href="withShopifyContext('/dashboard')" rel="home">Home</s-link>
+            <s-link
+                v-for="item in embeddedNavItems"
+                :key="item.href"
+                :href="withShopifyContext(itemHref(item))"
+            >
+                {{ item.label }}
+            </s-link>
+        </s-app-nav>
         <a href="#main-content" class="sr-only z-50 rounded-md bg-white px-4 py-3 font-semibold text-teal-800 shadow focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
             Skip to main content
         </a>
-        <aside class="fixed inset-y-0 left-0 hidden border-r border-zinc-200 bg-white lg:flex lg:flex-col" :class="sidebarCollapsed ? 'w-20' : 'w-64'">
+        <aside v-if="!shopify.embedded" class="fixed inset-y-0 left-0 hidden border-r border-zinc-200 bg-white lg:flex lg:flex-col" :class="sidebarCollapsed ? 'w-20' : 'w-64'">
             <div class="flex h-16 items-center gap-3 border-b border-zinc-200 px-4" :class="sidebarCollapsed ? 'justify-center' : ''">
                 <div class="grid size-11 place-items-center rounded-xl border border-zinc-200 bg-zinc-50">
                     <img :src="brandLogo" alt="GrowShopHigh" class="h-9 w-9 rounded-lg object-cover" />
@@ -252,7 +279,7 @@ const logout = () => router.delete('/logout');
             </div>
         </aside>
 
-        <div :class="sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-64'">
+        <div :class="shopify.embedded ? '' : (sidebarCollapsed ? 'lg:pl-20' : 'lg:pl-64')">
             <header class="sticky top-0 z-20 border-b border-zinc-200 bg-white/95 backdrop-blur">
                 <div class="flex min-h-16 items-center justify-between gap-4 px-4 lg:px-6">
                     <div>
@@ -277,7 +304,7 @@ const logout = () => router.delete('/logout');
                     </div>
                 </div>
 
-                <nav aria-label="Mobile navigation" class="flex gap-1 overflow-x-auto border-t border-zinc-100 px-2 py-2 lg:hidden">
+                <nav v-if="!shopify.embedded" aria-label="Mobile navigation" class="flex gap-1 overflow-x-auto border-t border-zinc-100 px-2 py-2 lg:hidden">
                     <component
                         v-for="item in mobileItems"
                         :key="item.href"

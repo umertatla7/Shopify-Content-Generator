@@ -11,7 +11,13 @@ export default defineConfig({
             refresh: true,
         }),
         tailwindcss(),
-        vue(),
+        vue({
+            template: {
+                compilerOptions: {
+                    isCustomElement: (tag) => tag.startsWith('s-'),
+                },
+            },
+        }),
     ],
     server: {
         watch: {

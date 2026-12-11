@@ -4,12 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\Account;
 use App\Models\AccountUser;
+use App\Models\AeoGeoVisibilityReport;
 use App\Models\Blog;
 use App\Models\Keyword;
 use App\Models\Plan;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\ShopifyStore;
+use App\Models\StoreAnalysis;
 use App\Models\User;
 use App\Services\Shopify\ShopifySyncService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -145,6 +147,66 @@ class BlogControllerTest extends TestCase
 
         $response->assertSessionHasNoErrors();
         $response->assertSessionHas('status', 'Shopify blog sync checked 1 store(s), found 5 Shopify article(s), matched 4 portal blog(s), and reset 1 missing blog(s).');
+    }
+
+    public function test_dashboard_exposes_measured_store_speed_ai_and_blog_scores(): void
+    {
+        [$user, $account, $store] = $this->makeCustomerAccount(
+            ['store_audit', 'ai_visibility', 'monthly_blog_generation'],
+            ['stores.view', 'blogs.edit']
+        );
+
+        StoreAnalysis::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'generated_by' => $user->id,
+            'status' => 'completed',
+            'completed_at' => now(),
+            'response' => [
+                'homepage_report' => ['score' => 80],
+                'product_page_report' => ['score' => 70],
+                'collection_report' => ['score' => 60],
+                'blog_report' => ['score' => 90],
+                'performance_report' => [
+                    'mobile' => ['score' => 58, 'source_label' => 'PageSpeed Insights'],
+                    'desktop' => ['score' => 84],
+                ],
+            ],
+        ]);
+
+        AeoGeoVisibilityReport::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'generated_by' => $user->id,
+            'status' => 'completed',
+            'overall_score' => 67,
+            'aeo_score' => 63,
+            'geo_score' => 69,
+            'llm_readiness_score' => 72,
+            'completed_at' => now(),
+        ]);
+
+        Blog::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'Measured snowboard guide',
+            'body' => '<p>Measured content.</p>',
+            'primary_keyword' => 'snowboard guide',
+            'seo_score' => 91,
+            'status' => Blog::STATUS_DRAFT,
+        ]);
+
+        $this->actingAs($user)->get('/dashboard')
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Dashboard')
+                ->where('scores.store_health.score', 75)
+                ->where('scores.store_health.available', true)
+                ->where('scores.speed.score', 58)
+                ->where('scores.speed.desktop_score', 84)
+                ->where('scores.ai_visibility.score', 67)
+                ->where('scores.ai_visibility.llm_readiness_score', 72)
+                ->where('blogs.0.seo_score', 91));
     }
 
     private function makeCustomerAccount(array $features, array $permissions, array $planOverrides = []): array

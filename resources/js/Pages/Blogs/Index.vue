@@ -3,6 +3,7 @@ import { reactive, ref } from 'vue';
 import { Head, Link, router } from '@inertiajs/vue3';
 import AppLayout from '@/Layouts/AppLayout.vue';
 import ContentOptimizationTabs from '@/Components/ContentOptimizationTabs.vue';
+import ScoreRing from '@/Components/ScoreRing.vue';
 import { CheckCircle, Edit3, RefreshCw, Send, Trash2 } from 'lucide-vue-next';
 
 const props = defineProps({
@@ -95,7 +96,10 @@ const publishApproved = () => router.post('/blogs/publish-approved', {}, { prese
                             <td><span class="badge" :class="`badge-${blog.status}`">{{ blog.status.replace('_', ' ') }}</span></td>
                             <td class="max-w-64 font-medium text-zinc-700">{{ blog.primary_keyword ?? '—' }}</td>
                             <td><span class="inline-flex min-w-9 justify-center rounded-full bg-zinc-100 px-2 py-1 text-xs font-black text-zinc-700">{{ blog.keyword_difficulty ?? '—' }}</span></td>
-                            <td>{{ blog.seo_score ?? '-' }}</td>
+                            <td>
+                                <ScoreRing v-if="blog.seo_score !== null && blog.seo_score !== undefined" :score="blog.seo_score" :size="52" :stroke-width="7" label="Blog SEO score" />
+                                <span v-else class="text-zinc-400">—</span>
+                            </td>
                             <td>
                                 <div class="flex gap-2">
                                     <Link class="btn btn-secondary" title="Edit" :href="`/blogs/${blog.id}/edit`"><Edit3 class="size-4" /></Link>
