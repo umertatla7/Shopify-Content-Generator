@@ -48,6 +48,11 @@ class ContentPlannerServiceTest extends TestCase
             'search_volume' => 5000,
             'keyword_difficulty' => 40,
             'main_intent' => 'transactional',
+        ])->push([
+            'keyword' => 'aftermarket steering wheels',
+            'search_volume' => 4400,
+            'keyword_difficulty' => 3,
+            'main_intent' => 'transactional',
         ])->all();
 
         $this->mock(DataForSeoService::class, function ($mock) use ($candidates): void {
@@ -79,6 +84,10 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertDatabaseMissing('content_plan_pages', [
             'shopify_store_id' => $store->id,
             'primary_keyword' => 'honda civic aftermarket parts',
+        ]);
+        $this->assertDatabaseMissing('content_plan_pages', [
+            'shopify_store_id' => $store->id,
+            'primary_keyword' => 'aftermarket steering wheels',
         ]);
     }
 
@@ -185,6 +194,48 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertSame(83, $page->fresh()->keyword_difficulty);
         $this->assertSame(1, data_get($project->fresh()->summary, 'kd_measured_page_count'));
         $this->assertNotNull(data_get($project->fresh()->summary, 'kd_last_attempted_at'));
+    }
+
+    public function test_page_keywords_are_semantically_related_unique_and_not_other_page_primaries(): void
+    {
+        $planner = app(ContentPlannerService::class);
+        $method = new \ReflectionMethod($planner, 'validClusterPages');
+        $candidates = collect([
+            ['keyword' => 'aftermarket wheel repair', 'source' => 'keyword_suggestion', 'search_volume' => 200, 'main_intent' => 'informational'],
+            ['keyword' => 'aftermarket rim repair cost', 'source' => 'keyword_suggestion', 'search_volume' => 150, 'main_intent' => 'informational'],
+            ['keyword' => 'repairing aftermarket wheels', 'source' => 'keyword_idea', 'search_volume' => 90, 'keyword_difficulty' => 17, 'main_intent' => 'informational'],
+            ['keyword' => 'aftermarket wheel offset', 'source' => 'keyword_idea', 'search_volume' => 80, 'keyword_difficulty' => 21, 'main_intent' => 'informational'],
+        ])->keyBy(fn (array $candidate): string => $candidate['keyword']);
+        $cluster = ['pages' => [
+            [
+                'name' => 'Aftermarket wheel repair guide',
+                'primary_keyword' => 'aftermarket wheel repair',
+                'supporting_keywords' => ['repairing aftermarket wheels', 'aftermarket wheel offset', 'aftermarket rim repair cost'],
+            ],
+            [
+                'name' => 'Aftermarket rim repair cost',
+                'primary_keyword' => 'aftermarket rim repair cost',
+                'supporting_keywords' => ['repairing aftermarket wheels'],
+            ],
+        ]];
+        $proposedPrimaries = collect(['aftermarket wheel repair', 'aftermarket rim repair cost'])->flip();
+        $claimedPrimaries = [];
+        $claimedSupporting = [];
+        $arguments = [
+            $cluster,
+            $candidates,
+            'aftermarket wheels',
+            $proposedPrimaries,
+            &$claimedPrimaries,
+            &$claimedSupporting,
+        ];
+
+        $pages = $method->invokeArgs($planner, $arguments);
+
+        $this->assertCount(2, $pages);
+        $this->assertSame(['repairing aftermarket wheels'], $pages[0]['supporting_keywords']);
+        $this->assertSame([], $pages[1]['supporting_keywords']);
+        $this->assertSame(17, data_get($pages[0], 'supporting_keyword_metrics.0.keyword_difficulty'));
     }
 
     private function workspace(): array

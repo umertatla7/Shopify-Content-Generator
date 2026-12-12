@@ -95,7 +95,7 @@ class DataForSeoServiceTest extends TestCase
         config()->set('services.dataforseo.password', 'password');
         Http::fake([
             '*keyword_suggestions*' => Http::response($this->keywordPayload('aftermarket wheels', 1200, 42), 200),
-            '*keyword_ideas*' => Http::response($this->keywordPayload('custom wheels', 900, 36), 200),
+            '*keyword_ideas*' => Http::response($this->keywordPayload('custom wheels', 9000, 36), 200),
         ]);
 
         $candidates = app(DataForSeoService::class)->keywordCandidates('aftermarket wheels', 20);
@@ -105,6 +105,8 @@ class DataForSeoServiceTest extends TestCase
         $this->assertSame(1200, $candidates[0]['search_volume']);
         $this->assertSame(42, $candidates[0]['keyword_difficulty']);
         $this->assertSame('commercial', $candidates[0]['main_intent']);
+        $this->assertSame('keyword_suggestion', $candidates[0]['source']);
+        $this->assertSame('custom wheels', $candidates[1]['keyword']);
     }
 
     private function keywordPayload(string $keyword, int $volume, int $difficulty): array

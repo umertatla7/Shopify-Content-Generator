@@ -122,8 +122,22 @@ class ContentPlannerService
 
             DB::transaction(function () use ($project, $clusters, $candidates, $store, $seed): void {
                 $candidateMap = $candidates->keyBy(fn (array $candidate): string => mb_strtolower(trim($candidate['keyword'])));
+                $proposedPrimaryKeywords = $clusters
+                    ->flatMap(fn (array $cluster): array => collect($cluster['pages'] ?? [])->pluck('primary_keyword')->all())
+                    ->map(fn ($keyword): string => mb_strtolower(trim((string) $keyword)))
+                    ->filter()
+                    ->flip();
+                $claimedPrimaryKeywords = [];
+                $claimedSupportingKeywords = [];
                 foreach ($clusters->take(8)->values() as $clusterPosition => $clusterData) {
-                    $pages = $this->validClusterPages($clusterData, $candidateMap, $seed)->take(10);
+                    $pages = $this->validClusterPages(
+                        $clusterData,
+                        $candidateMap,
+                        $seed,
+                        $proposedPrimaryKeywords,
+                        $claimedPrimaryKeywords,
+                        $claimedSupportingKeywords,
+                    )->take(10);
                     if ($pages->isEmpty()) {
                         continue;
                     }
@@ -141,7 +155,10 @@ class ContentPlannerService
                     ]);
 
                     foreach ($pages->values() as $pagePosition => $pageData) {
-                        $metric = $pageData['metric'];
+                        $metric = [
+                            ...$pageData['metric'],
+                            'supporting_keyword_metrics' => $pageData['supporting_keyword_metrics'],
+                        ];
                         $relevance = $this->boundedScore($pageData['store_relevance_score'] ?? $pageData['relevance_score'] ?? 70);
                         $difficulty = data_get($metric, 'keyword_difficulty');
                         $volume = data_get($metric, 'search_volume');
@@ -311,7 +328,7 @@ class ContentPlannerService
             'serp_item_types',
         ]))->values()->all();
 
-        return 'Act as a semantic SEO content planner. Use only the supplied keyword candidates; never invent search volume, KD, CPC, competition, or intent. Every cluster and every planned page must preserve the essential product/category anchor from the seed keyword or an explicitly approved synonym. Shared modifiers such as aftermarket, best, buy, sale, online, or used are not sufficient relevance by themselves. Reject broader-category drift such as aftermarket parts when the seed is aftermarket wheels. Build '.$clusterCount.' useful topical clusters. Each cluster must contain 5-10 distinct planned content pages when the supplied data supports them. A planned page is a content target, not a final article title. Give every page one primary_keyword from the supplied candidates and 2-8 supporting_keywords from the supplied candidates that share the same search intent. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
+        return 'Act as a semantic SEO content planner. Use only the supplied measured keyword candidates; never invent keywords, volume, KD, CPC, competition, or intent. First reject semantic ambiguity and wrong meanings, such as steering wheels, wheel alignment, and generic automotive parts when the seed is aftermarket wheels. Preserve the essential product/category meaning from the seed. Prefer keyword_suggestion candidates and natural, higher-volume phrases as page primaries. Treat narrow keyword_idea phrases as supporting keywords unless they have enough distinct demand and intent for their own page. Consolidate close variants and synonyms into one page instead of creating duplicate pages. Every supplied keyword may appear at most once in the entire response: either once as a primary_keyword or once as a supporting keyword, never both and never under multiple pages. Supporting keywords must be near-synonyms or direct subqueries of their primary, with the same meaning and intent; general cluster-level relevance is not enough. Build '.$clusterCount.' useful topical clusters with distinct search needs. Use 3-8 planned pages per cluster when the evidence supports them. A page name should be a natural content target derived from its primary keyword, not an invented angle. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
             'seed_keyword' => $seed,
             'required_topic_anchors' => $this->seedAnchors($seed),
             'store_catalog' => $catalog,
@@ -337,24 +354,66 @@ class ContentPlannerService
         ]);
     }
 
-    private function validClusterPages(array $cluster, Collection $candidateMap, string $seed): Collection
+    private function validClusterPages(
+        array $cluster,
+        Collection $candidateMap,
+        string $seed,
+        Collection $proposedPrimaryKeywords,
+        array &$claimedPrimaryKeywords,
+        array &$claimedSupportingKeywords,
+    ): Collection
     {
-        return collect($cluster['pages'] ?? [])->map(function (array $page) use ($candidateMap, $seed): ?array {
+        return collect($cluster['pages'] ?? [])->map(function (array $page) use (
+            $candidateMap,
+            $seed,
+            $proposedPrimaryKeywords,
+            &$claimedPrimaryKeywords,
+            &$claimedSupportingKeywords,
+        ): ?array {
             $primary = mb_strtolower(trim((string) ($page['primary_keyword'] ?? '')));
             $metric = $candidateMap->get($primary);
-            if (! $metric || ! $this->keywordIsRelevantToSeed((string) $metric['keyword'], $seed)) {
+            if (! $metric
+                || isset($claimedPrimaryKeywords[$primary])
+                || ! $this->keywordIsRelevantToSeed((string) $metric['keyword'], $seed)
+                || ! $this->isStrongPrimaryCandidate($metric, $seed)) {
                 return null;
             }
+            $claimedPrimaryKeywords[$primary] = true;
 
-            $supporting = collect($page['supporting_keywords'] ?? [])
+            $supportingMetrics = collect($page['supporting_keywords'] ?? [])
                 ->map(fn ($keyword) => trim((string) $keyword))
-                ->filter(fn (string $keyword): bool => $candidateMap->has(mb_strtolower($keyword)) && mb_strtolower($keyword) !== $primary)
-                ->unique(fn (string $keyword): string => mb_strtolower($keyword))
-                ->take(8)
-                ->values()
-                ->all();
+                ->map(fn (string $keyword): ?array => $candidateMap->get(mb_strtolower($keyword)))
+                ->filter(function (?array $support) use ($primary, $metric, $seed, $proposedPrimaryKeywords, &$claimedSupportingKeywords): bool {
+                    if (! $support) {
+                        return false;
+                    }
+                    $normalized = mb_strtolower(trim((string) $support['keyword']));
 
-            return [...$page, 'metric' => $metric, 'supporting_keywords' => $supporting];
+                    return $normalized !== $primary
+                        && ! $proposedPrimaryKeywords->has($normalized)
+                        && ! isset($claimedSupportingKeywords[$normalized])
+                        && $this->keywordIsRelevantToSeed((string) $support['keyword'], $seed)
+                        && $this->keywordsBelongOnSamePage($metric, $support, $seed);
+                })
+                ->unique(fn (array $support): string => mb_strtolower($support['keyword']))
+                ->take(8)
+                ->values();
+            foreach ($supportingMetrics as $support) {
+                $claimedSupportingKeywords[mb_strtolower(trim((string) $support['keyword']))] = true;
+            }
+
+            return [
+                ...$page,
+                'metric' => $metric,
+                'supporting_keywords' => $supportingMetrics->pluck('keyword')->all(),
+                'supporting_keyword_metrics' => $supportingMetrics->map(fn (array $support): array => Arr::only($support, [
+                    'keyword',
+                    'search_volume',
+                    'keyword_difficulty',
+                    'main_intent',
+                    'source',
+                ]))->all(),
+            ];
         })->filter()->unique(fn (array $page): string => mb_strtolower($page['metric']['keyword']))->values();
     }
 
@@ -371,6 +430,7 @@ class ContentPlannerService
                     'name' => Str::headline($item['keyword']),
                     'primary_keyword' => $item['keyword'],
                     'supporting_keywords' => [],
+                    'supporting_keyword_metrics' => [],
                     'search_intent' => $item['main_intent'] ?: $intent,
                     'recommended_content_type' => $this->contentType(null, $item['main_intent'] ?? null),
                     'store_relevance_score' => 70,
@@ -520,7 +580,85 @@ class ContentPlannerService
             return false;
         }
 
+        $seedTokens = $this->normalizedTokens($seed);
+        $wheelContext = count(array_intersect($seedTokens, ['wheel', 'wheels', 'rim', 'rims'])) > 0;
+        if ($wheelContext && count(array_intersect($keywordTokens, [
+            'steering',
+            'alignment',
+            'gooseneck',
+            'flywheel',
+            'flywheels',
+            'roulette',
+            'pottery',
+            'caster',
+            'casters',
+            'training',
+            'fender',
+            'fenders',
+            'hubcap',
+            'hubcaps',
+        ])) > 0) {
+            return false;
+        }
+
         return collect($anchors)->every(fn (array $group): bool => count(array_intersect($group, $keywordTokens)) > 0);
+    }
+
+    private function isStrongPrimaryCandidate(array $candidate, string $seed): bool
+    {
+        if (($candidate['source'] ?? null) !== 'keyword_idea') {
+            return true;
+        }
+
+        $volume = (int) ($candidate['search_volume'] ?? 0);
+        $candidatePhrase = implode(' ', $this->normalizedTokens((string) $candidate['keyword']));
+        $seedPhrase = implode(' ', $this->normalizedTokens($seed));
+
+        return $volume >= 50 || ($seedPhrase !== '' && str_contains($candidatePhrase, $seedPhrase));
+    }
+
+    private function keywordsBelongOnSamePage(array $primary, array $support, string $seed): bool
+    {
+        $primaryIntent = mb_strtolower((string) ($primary['main_intent'] ?? ''));
+        $supportIntent = mb_strtolower((string) ($support['main_intent'] ?? ''));
+        if ($primaryIntent !== '' && $supportIntent !== '' && $primaryIntent !== $supportIntent) {
+            return false;
+        }
+
+        $primaryTokens = $this->semanticTokens((string) $primary['keyword'], $seed);
+        $supportTokens = $this->semanticTokens((string) $support['keyword'], $seed);
+        if ($primaryTokens === [] && $supportTokens === []) {
+            return true;
+        }
+
+        return count(array_intersect($primaryTokens, $supportTokens)) > 0;
+    }
+
+    private function semanticTokens(string $keyword, string $seed): array
+    {
+        $anchorTokens = collect($this->seedAnchors($seed))->flatten()->unique()->all();
+        $stopwords = [
+            'aftermarket', 'best', 'buy', 'buying', 'sale', 'online', 'cheap', 'used', 'new',
+            'near', 'me', 'for', 'in', 'and', 'or', 'the', 'a', 'an', 'to', 'of', 'with',
+            'guide', 'meaning', 'explained', 'basics', 'option', 'options',
+        ];
+
+        return collect($this->normalizedTokens($keyword))
+            ->reject(fn (string $token): bool => in_array($token, $anchorTokens, true) || in_array($token, $stopwords, true))
+            ->map(function (string $token): string {
+                if (str_ends_with($token, 'ing') && mb_strlen($token) > 5) {
+                    return mb_substr($token, 0, -3);
+                }
+                if (str_ends_with($token, 'ed') && mb_strlen($token) > 4) {
+                    return mb_substr($token, 0, -2);
+                }
+
+                return rtrim($token, 's');
+            })
+            ->filter(fn (string $token): bool => mb_strlen($token) > 1)
+            ->unique()
+            ->values()
+            ->all();
     }
 
     private function seedAnchors(string $seed): array

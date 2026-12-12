@@ -73,7 +73,15 @@ class DataForSeoService
             ->map(fn (array $item): array => $this->normalizeKeywordItem($item))
             ->filter(fn (array $item): bool => filled($item['keyword']))
             ->unique(fn (array $item): string => mb_strtolower($item['keyword']))
-            ->sortByDesc('search_volume')
+            ->sort(function (array $left, array $right): int {
+                $sourcePriority = ['keyword_suggestion' => 0, 'keyword_idea' => 1];
+                $sourceComparison = ($sourcePriority[$left['source'] ?? ''] ?? 2) <=> ($sourcePriority[$right['source'] ?? ''] ?? 2);
+                if ($sourceComparison !== 0) {
+                    return $sourceComparison;
+                }
+
+                return ((int) ($right['search_volume'] ?? 0)) <=> ((int) ($left['search_volume'] ?? 0));
+            })
             ->take($limit)
             ->values()
             ->all();

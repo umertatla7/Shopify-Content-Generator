@@ -105,6 +105,24 @@ const appBasePath = typeof window === 'undefined' ? '' : (window.location.pathna
 const appUrl = (path) => `${appBasePath}${path}`;
 const intentLabel = (topic) => topic.response?.blog_intent || topic.search_intent || 'Blog';
 const isRecommended = (topic) => Number(topic.id) === Number(activeTopics.value[0]?.id);
+const keywordMetrics = (page) => [
+    {
+        keyword: page.primary_keyword,
+        keyword_difficulty: page.keyword_difficulty,
+        search_volume: page.search_volume,
+        role: 'Primary',
+    },
+    ...((page.metrics?.supporting_keyword_metrics?.length
+        ? page.metrics.supporting_keyword_metrics
+        : (page.supporting_keywords ?? []).map((keyword) => ({ keyword })))
+        .map((keyword) => ({ ...keyword, role: 'Supporting' }))),
+];
+const kdClass = (difficulty) => {
+    if (!Number.isFinite(Number(difficulty))) return 'bg-zinc-100 text-zinc-500';
+    if (Number(difficulty) <= 29) return 'bg-emerald-100 text-emerald-800';
+    if (Number(difficulty) <= 69) return 'bg-amber-100 text-amber-800';
+    return 'bg-rose-100 text-rose-800';
+};
 const slugify = (value) => String(value || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const normalizeOutline = (outline) => (outline ?? []).map((section) => {
     if (typeof section === 'string') return { heading: section, word_count: 160, bullet_points: [] };
@@ -398,6 +416,11 @@ onBeforeUnmount(stopProgress);
                             </div>
                         </div>
 
+                        <div v-if="!['united states', 'us', 'usa'].includes(String(project.target_country || '').toLowerCase())" class="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+                            <div><strong>This project uses the {{ project.target_country }} search market.</strong> Sparse volume and KD are common in smaller datasets. Use United States research for broader SEO planning comparable to the reference tool.</div>
+                            <button type="button" class="btn btn-secondary !bg-white" @click="beginNewResearch">Rebuild in United States</button>
+                        </div>
+
                         <div class="grid gap-5 lg:grid-cols-[230px_minmax(0,1fr)]">
                             <div class="space-y-2">
                                 <button v-for="cluster in project.clusters" :key="cluster.id" type="button" class="w-full rounded-xl border px-4 py-3 text-left transition" :class="Number(selectedCluster?.id) === Number(cluster.id) ? 'border-teal-600 bg-teal-50 ring-2 ring-teal-100' : 'border-zinc-200 hover:border-teal-300'" @click="selectedClusterId = cluster.id">
@@ -418,15 +441,20 @@ onBeforeUnmount(stopProgress);
                                                 <button type="button" class="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-teal-700" @click="expandedPageId = Number(expandedPageId) === Number(page.id) ? null : page.id"><ChevronDown v-if="Number(expandedPageId) === Number(page.id)" class="size-4" /><ChevronRight v-else class="size-4" /></button>
                                                 <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><p class="font-bold text-zinc-950">{{ page.name }}</p><span class="rounded-full px-2 py-0.5 text-[11px] font-bold" :class="page.recommended_content_type === 'blog' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800'">{{ page.recommended_content_type }}</span></div><p class="mt-1 truncate text-sm text-zinc-500">{{ page.primary_keyword }}</p></div>
                                             </div>
-                                            <div class="text-sm font-bold text-zinc-800"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">KD</span>{{ page.keyword_difficulty ?? '—' }}</div>
+                                            <div class="text-sm font-bold text-zinc-800"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">KD</span>{{ page.keyword_difficulty ?? 'No data' }}</div>
                                             <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Volume</span>{{ Number(page.search_volume || 0).toLocaleString() }}</div>
                                             <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Keywords</span>{{ 1 + (page.supporting_keywords?.length || 0) }}</div>
                                             <button type="button" class="btn btn-primary xl:justify-self-end" :disabled="isPreparingPage" @click="preparePage(page)">{{ page.blog_topic_id ? 'Open brief' : 'Create Blog' }} <ArrowRight class="size-4" /></button>
                                         </div>
-                                        <div v-if="Number(expandedPageId) === Number(page.id)" class="ml-9 mt-3 rounded-lg bg-zinc-50 p-3">
-                                            <div class="flex flex-wrap gap-2"><span class="rounded-full bg-teal-100 px-2.5 py-1 text-xs font-bold text-teal-800">Primary: {{ page.primary_keyword }}</span><span v-for="keyword in page.supporting_keywords" :key="keyword" class="rounded-full bg-white px-2.5 py-1 text-xs text-zinc-600 ring-1 ring-zinc-200">{{ keyword }}</span></div>
-                                            <p v-if="!page.supporting_keywords?.length" class="text-xs text-zinc-500">No additional measured keywords were assigned to this page.</p>
-                                            <div class="mt-3 flex flex-wrap gap-4 text-xs text-zinc-500"><span>Opportunity <strong class="text-zinc-800">{{ page.opportunity_score }}/100</strong></span><span>Store relevance <strong class="text-zinc-800">{{ page.store_relevance_score }}/100</strong></span><span>Coverage <strong class="text-zinc-800">{{ page.coverage_status }}</strong></span></div>
+                                        <div v-if="Number(expandedPageId) === Number(page.id)" class="ml-9 mt-3 overflow-hidden rounded-lg border border-zinc-200 bg-zinc-50">
+                                            <div class="grid grid-cols-[minmax(0,1fr)_80px_100px_90px] gap-3 border-b border-zinc-200 px-4 py-2 text-[11px] font-bold uppercase tracking-wide text-zinc-500"><span>Keyword</span><span>KD</span><span>Volume</span><span>Role</span></div>
+                                            <div v-for="keyword in keywordMetrics(page)" :key="`${page.id}-${keyword.keyword}`" class="grid grid-cols-[minmax(0,1fr)_80px_100px_90px] items-center gap-3 border-b border-zinc-100 px-4 py-2.5 text-sm last:border-b-0">
+                                                <span class="truncate font-semibold text-zinc-800">{{ keyword.keyword }}</span>
+                                                <span><span class="inline-flex min-w-9 justify-center rounded-full px-2 py-1 text-xs font-bold" :class="kdClass(keyword.keyword_difficulty)">{{ keyword.keyword_difficulty ?? 'N/A' }}</span></span>
+                                                <span class="text-zinc-600">{{ keyword.search_volume == null ? 'N/A' : Number(keyword.search_volume).toLocaleString() }}</span>
+                                                <span class="text-xs font-bold" :class="keyword.role === 'Primary' ? 'text-teal-700' : 'text-zinc-500'">{{ keyword.role }}</span>
+                                            </div>
+                                            <div class="flex flex-wrap gap-4 border-t border-zinc-200 px-4 py-3 text-xs text-zinc-500"><span>Opportunity <strong class="text-zinc-800">{{ page.opportunity_score }}/100</strong></span><span>Store relevance <strong class="text-zinc-800">{{ page.store_relevance_score }}/100</strong></span><span>Coverage <strong class="text-zinc-800">{{ page.coverage_status }}</strong></span></div>
                                         </div>
                                     </div>
                                 </div>
