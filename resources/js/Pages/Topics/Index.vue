@@ -149,6 +149,13 @@ const normalizeOutline = (outline) => (outline ?? []).map((section) => {
 }).filter((section) => section.heading.trim());
 const researchIssue = computed(() => selectedTopic.value?.response?.research?.error || null);
 const recommendedContentType = computed(() => selectedTopic.value?.response?.recommended_content_type || 'blog');
+const supportingAsset = computed(() => selectedTopic.value?.response?.supporting_asset ?? {
+    type: recommendedContentType.value,
+    title: selectedTopic.value?.primary_keyword || seedKeyword.value,
+    exists_in_store: false,
+    reason: `Use this blog to explain the ${recommendedContentType.value} topic and guide readers to the matching store page.`,
+    internal_link_anchor: selectedTopic.value?.primary_keyword || seedKeyword.value,
+});
 const intentExplanation = computed(() => selectedTopic.value?.response?.intent_explanation || 'Based on the pages ranking for this keyword.');
 const serpMix = computed(() => selectedTopic.value?.response?.serp_mix ?? {});
 const shortIntentExplanation = computed(() => {
@@ -499,14 +506,14 @@ onBeforeUnmount(stopProgress);
                             <div class="min-w-0 overflow-hidden rounded-xl border border-zinc-200">
                                 <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-bold text-zinc-950">{{ selectedCluster?.name }}</h3><p class="mt-1 text-xs text-zinc-500">{{ selectedCluster?.description }}</p></div><span class="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-zinc-600">{{ selectedCluster?.search_intent || 'mixed intent' }}</span></div></div>
                                 <div class="hidden grid-cols-[minmax(260px,1fr)_70px_90px_110px_150px] gap-4 border-b border-zinc-200 bg-zinc-50/70 px-5 py-2.5 text-xs font-bold uppercase tracking-wide text-zinc-500 xl:grid">
-                                    <span>Page</span><span>KD</span><span>Volume</span><span>Keywords</span><span class="text-right">Action</span>
+                                    <span>Blog opportunity</span><span>KD</span><span>Volume</span><span>Keywords</span><span class="text-right">Action</span>
                                 </div>
                                 <div class="divide-y divide-zinc-100">
                                     <div v-for="page in selectedCluster?.pages" :key="page.id" class="p-4">
                                         <div class="grid items-center gap-3 xl:grid-cols-[minmax(260px,1fr)_70px_90px_110px_150px] xl:gap-4">
                                             <div class="flex min-w-0 items-center gap-3">
                                                 <button type="button" class="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-teal-700" @click="expandedPageId = Number(expandedPageId) === Number(page.id) ? null : page.id"><ChevronDown v-if="Number(expandedPageId) === Number(page.id)" class="size-4" /><ChevronRight v-else class="size-4" /></button>
-                                                <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><p class="font-bold text-zinc-950">{{ page.name }}</p><span class="rounded-full px-2 py-0.5 text-[11px] font-bold" :class="page.recommended_content_type === 'blog' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800'">{{ page.recommended_content_type }}</span></div><p class="mt-1 truncate text-sm text-zinc-500">{{ page.primary_keyword }}</p></div>
+                                                <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><p class="font-bold text-zinc-950">{{ page.name }}</p><span class="rounded-full px-2 py-0.5 text-[11px] font-bold" :class="page.recommended_content_type === 'blog' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800'" :title="`${page.recommended_content_type} companion opportunity; the generated output is still a blog article`">{{ page.recommended_content_type }}</span></div><p class="mt-1 truncate text-sm text-zinc-500">{{ page.primary_keyword }}</p></div>
                                             </div>
                                             <div class="text-sm font-bold text-zinc-800"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">KD</span><span class="inline-flex min-w-10 justify-center rounded-full px-2.5 py-1 text-xs font-bold" :class="kdClass(page.keyword_difficulty)">{{ page.keyword_difficulty ?? 'N/A' }}</span></div>
                                             <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Volume</span><span class="inline-flex rounded-full px-2.5 py-1 text-xs font-bold" :class="volumeClass(page.search_volume)">{{ Number(page.search_volume || 0).toLocaleString() }}</span></div>
@@ -543,10 +550,19 @@ onBeforeUnmount(stopProgress);
                         <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">SERP analyzed · topic set</p><h2 class="mt-1 text-2xl font-bold text-zinc-950">Edit the outline and internal links</h2><p class="mt-1 text-sm text-zinc-500">The topic and structure below were prepared only after reviewing the selected keyword’s first-page results.</p></div>
 
                         <div class="rounded-xl border p-4" :class="recommendedContentType === 'blog' ? 'border-teal-200 bg-teal-50' : 'border-amber-300 bg-amber-50'">
-                            <div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-800'">SERP recommendation</p><p class="mt-1 font-bold text-zinc-950">Best ranking asset: {{ recommendedContentType }}</p></div><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-zinc-700">{{ selectedTopic?.search_intent || 'mixed intent' }}</span></div>
+                            <div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-800'">SERP recommendation</p><p class="mt-1 font-bold text-zinc-950">Best companion asset: {{ recommendedContentType }}</p></div><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-zinc-700">{{ selectedTopic?.search_intent || 'mixed intent' }}</span></div>
                             <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"><div v-for="fact in serpFacts" :key="fact.label" class="rounded-lg bg-white px-3 py-2 text-center ring-1 ring-black/5"><strong class="block text-lg text-zinc-950">{{ fact.value }}</strong><span class="text-[11px] font-bold uppercase tracking-wide text-zinc-500">{{ fact.label }}</span></div></div>
                             <p class="mt-3 text-sm font-semibold text-zinc-700">{{ shortIntentExplanation }}</p>
-                            <p v-if="recommendedContentType !== 'blog'" class="mt-2 text-sm font-semibold text-amber-900">Create a supporting blog; optimize the main {{ recommendedContentType }} separately.</p>
+                            <p class="mt-2 text-sm font-semibold" :class="recommendedContentType === 'blog' ? 'text-teal-900' : 'text-amber-900'">A blog article will be generated using all valid SERP page types as evidence.</p>
+                        </div>
+
+                        <div v-if="recommendedContentType !== 'blog'" class="rounded-xl border border-sky-200 bg-sky-50 p-4">
+                            <div class="flex flex-wrap items-start justify-between gap-3">
+                                <div><p class="text-xs font-black uppercase tracking-wide text-sky-700">{{ recommendedContentType }} opportunity</p><h3 class="mt-1 font-black text-zinc-950">{{ supportingAsset.exists_in_store ? 'Link to' : 'Create' }} “{{ supportingAsset.title }}”</h3></div>
+                                <span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-sky-800">{{ supportingAsset.exists_in_store ? 'Exists in store' : 'Not found in store' }}</span>
+                            </div>
+                            <p class="mt-2 text-sm text-zinc-700">{{ supportingAsset.reason }}</p>
+                            <p class="mt-2 text-xs font-bold text-sky-900">Internal-link anchor: “{{ supportingAsset.internal_link_anchor }}”</p>
                         </div>
 
                         <div v-if="selectedTopic?.response?.title_options?.length" class="rounded-xl border border-zinc-200 bg-zinc-50 p-4"><p class="text-sm font-bold text-zinc-800">Suggested evidence-based titles</p><div class="mt-3 flex flex-wrap gap-2"><button v-for="title in selectedTopic.response.title_options" :key="title" type="button" class="rounded-lg border bg-white px-3 py-2 text-left text-sm font-semibold transition" :class="outlineTitle === title ? 'border-teal-600 text-teal-800 ring-2 ring-teal-100' : 'border-zinc-200 text-zinc-700 hover:border-teal-300'" @click="outlineTitle = title">{{ title }}</button></div></div>

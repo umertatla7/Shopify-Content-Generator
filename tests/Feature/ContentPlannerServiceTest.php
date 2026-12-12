@@ -152,6 +152,7 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertSame('United States', data_get($topic->response, 'research.market_fallback'));
         $this->assertSame(2840, data_get($topic->response, 'research.used_location_code'));
         $this->assertNotEmpty($topic->suggested_outline);
+        $this->assertSame('blog', data_get($topic->response, 'supporting_asset.type'));
         $this->assertSame('brief_ready', $page->fresh()->status);
         $this->assertSame($topic->id, $page->fresh()->blog_topic_id);
         $this->assertDatabaseHas('ai_generations', ['type' => 'serp_blog_brief', 'status' => 'completed']);
@@ -290,7 +291,41 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertSame(1, $brief['serp_mix']['blogs']);
         $this->assertSame(3, $brief['serp_mix']['collections']);
         $this->assertSame(0, $brief['serp_mix']['products']);
+        $this->assertSame('collection', $brief['supporting_asset']['type']);
+        $this->assertSame('Aftermarket Wheels', $brief['supporting_asset']['title']);
+        $this->assertFalse($brief['supporting_asset']['exists_in_store']);
+        $this->assertSame('Aftermarket Wheels', $brief['supporting_asset']['internal_link_anchor']);
         $this->assertLessThanOrEqual(18, str_word_count($brief['intent_explanation']));
+    }
+
+    public function test_existing_collection_is_used_as_the_blog_internal_link_companion(): void
+    {
+        $planner = app(ContentPlannerService::class);
+        $method = new \ReflectionMethod($planner, 'normalizeBrief');
+        $page = new ContentPlanPage([
+            'name' => 'Tesla aftermarket wheels guide',
+            'primary_keyword' => 'tesla aftermarket wheels',
+            'search_intent' => 'transactional',
+            'recommended_content_type' => 'collection',
+        ]);
+
+        $brief = $method->invoke($planner, $page, ['sources' => []], [
+            'title' => 'How to Choose Aftermarket Wheels for Your Tesla',
+            'recommended_content_type' => 'collection',
+            'related_collections' => [['id' => 9, 'title' => 'Tesla Wheels', 'handle' => 'tesla-wheels']],
+            'supporting_asset' => [
+                'type' => 'collection',
+                'title' => 'Tesla Wheels',
+                'exists_in_store' => true,
+                'reason' => 'Readers can compare fitment guidance before browsing compatible Tesla wheel products.',
+                'internal_link_anchor' => 'shop Tesla wheels',
+            ],
+        ]);
+
+        $this->assertSame('collection', $brief['supporting_asset']['type']);
+        $this->assertSame('Tesla Wheels', $brief['supporting_asset']['title']);
+        $this->assertTrue($brief['supporting_asset']['exists_in_store']);
+        $this->assertSame('shop Tesla wheels', $brief['supporting_asset']['internal_link_anchor']);
     }
 
     private function workspace(): array

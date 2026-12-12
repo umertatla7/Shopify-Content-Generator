@@ -281,6 +281,7 @@ class ContentPlannerService
                     'recommended_content_type' => $brief['recommended_content_type'],
                     'intent_explanation' => $brief['intent_explanation'],
                     'serp_mix' => $brief['serp_mix'],
+                    'supporting_asset' => $brief['supporting_asset'],
                     'title_options' => $brief['title_options'],
                     'internal_link_suggestions' => $brief['internal_link_suggestions'],
                     'research' => $research,
@@ -333,7 +334,7 @@ class ContentPlannerService
             'serp_item_types',
         ]))->values()->all();
 
-        return 'Act as a semantic SEO content planner. Use only the supplied measured keyword candidates; never invent keywords, volume, KD, CPC, competition, or intent. First reject semantic ambiguity and wrong meanings, such as steering wheels, wheel alignment, and generic automotive parts when the seed is aftermarket wheels. Preserve the essential product/category meaning from the seed. Prefer keyword_suggestion candidates and natural, higher-volume phrases as page primaries. Treat narrow keyword_idea phrases as supporting keywords unless they have enough distinct demand and intent for their own page. Consolidate close variants, reordered phrases, synonyms, and price modifiers into one page instead of creating duplicate pages. Aim for 3-8 measured keywords per planned page whenever enough genuinely related candidates exist. Every supplied keyword may appear at most once in the entire response: either once as a primary_keyword or once as a supporting keyword, never both and never under multiple pages. Supporting keywords must be near-synonyms or direct subqueries of their primary, with the same meaning and intent; general cluster-level relevance is not enough. Build '.$clusterCount.' useful topical clusters with distinct search needs. Use 3-8 planned pages per cluster when the evidence supports them. Every planned page will create a blog article, even when the SERP favors a collection or product; therefore page names must describe a useful editorial blog angle rather than copy a category title. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
+        return 'Act as a semantic SEO content planner. Use only the supplied measured keyword candidates; never invent keywords, volume, KD, CPC, competition, or intent. First reject semantic ambiguity and wrong meanings, such as steering wheels, wheel alignment, and generic automotive parts when the seed is aftermarket wheels. Preserve the essential product/category meaning from the seed. Prefer keyword_suggestion candidates and natural, higher-volume phrases as page primaries. Treat narrow keyword_idea phrases as supporting keywords unless they have enough distinct demand and intent for their own page. Consolidate close variants, reordered phrases, synonyms, and price modifiers into one page instead of creating duplicate pages. Aim for 3-8 measured keywords per planned page whenever enough genuinely related candidates exist. Every supplied keyword may appear at most once in the entire response: either once as a primary_keyword or once as a supporting keyword, never both and never under multiple pages. Supporting keywords must be near-synonyms or direct subqueries of their primary, with the same meaning and intent; general cluster-level relevance is not enough. Build '.$clusterCount.' useful topical clusters with distinct search needs. Use 3-8 planned pages per cluster when the evidence supports them. Every planned page creates a blog article, so its name must be an editorial blog angle. recommended_content_type is not the generated output type: it labels the likely companion ranking asset. Use collection for category, brand, vehicle-fitment, and shopping-range queries; product only for a specific product or SKU query; and blog for informational questions and guides. A collection-labelled opportunity still creates a blog that explains and links to that collection. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
             'seed_keyword' => $seed,
             'required_topic_anchors' => $this->seedAnchors($seed),
             'store_catalog' => $catalog,
@@ -343,7 +344,7 @@ class ContentPlannerService
 
     private function briefPrompt(ContentPlanPage $page, array $research): string
     {
-        return 'Analyze the complete supplied organic first-page SERP before setting the blog topic. Classify the dominant intent and recommended ranking asset from the ranking-page mix. Count the observed blog/editorial, collection/category, product, and other organic results. Keep the explanation to one plain sentence of no more than 18 words. This workflow always creates a supporting blog article: title, title options, slug, meta title, meta description, and outline must all be editorial and blog-specific, even when collection or product pages dominate. Never reuse the exact category-style primary keyword as the article title. Ground the brief only in the selected planned page, its keyword set, the SERP evidence, and the store catalog. Return JSON only: {"title":"","title_options":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving","recommended_content_type":"blog|collection|product","intent_explanation":"","serp_mix":{"results_analyzed":10,"blogs":0,"collections":0,"products":0,"other":0},"meta_title":"","meta_description":"","slug":"","estimated_article_size":"1200-1600 words","suggested_outline":[{"heading":"","word_count":180,"bullet_points":[]}],"related_products":[],"related_collections":[],"internal_link_suggestions":[]}. '.json_encode([
+        return 'Analyze every supplied organic first-page result as evidence regardless of whether it is a blog, collection/category, product, marketplace, or another page type. Do not restrict references to blogs. Classify the dominant intent and recommended companion ranking asset from the ranking-page mix. Count the observed blog/editorial, collection/category, product, and other organic results. Keep the explanation to one plain sentence of no more than 18 words. This workflow always generates a blog article: title, title options, slug, meta title, meta description, and outline must all be editorial and blog-specific, even when collection or product pages dominate. Never reuse the exact category-style primary keyword as the article title. If a collection or product is recommended, make the blog explain that commercial topic and include a natural internal-link opportunity to the existing matching store asset. If it does not exist, recommend creating it without pretending it already exists. Ground the brief only in the selected planned page, its keyword set, all supplied SERP evidence, and the store catalog. Return JSON only: {"title":"","title_options":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving","recommended_content_type":"blog|collection|product","intent_explanation":"","serp_mix":{"results_analyzed":10,"blogs":0,"collections":0,"products":0,"other":0},"supporting_asset":{"type":"blog|collection|product","title":"","exists_in_store":false,"reason":"","internal_link_anchor":""},"meta_title":"","meta_description":"","slug":"","estimated_article_size":"1200-1600 words","suggested_outline":[{"heading":"","word_count":180,"bullet_points":[]}],"related_products":[],"related_collections":[],"internal_link_suggestions":[]}. '.json_encode([
             'planned_page' => [
                 'name' => $page->name,
                 'primary_keyword' => $page->primary_keyword,
@@ -539,6 +540,7 @@ class ContentPlannerService
             'recommended_content_type' => $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent),
             'intent_explanation' => Str::of((string) ($brief['intent_explanation'] ?? 'The first page shows which content format best matches this search.'))->words(18, '')->toString(),
             'serp_mix' => $this->normalizeSerpMix($brief['serp_mix'] ?? [], count($research['sources'] ?? [])),
+            'supporting_asset' => $this->normalizeSupportingAsset($page, $brief),
             'meta_title' => Str::limit($metaTitle, 70, ''),
             'meta_description' => Str::limit((string) ($brief['meta_description'] ?? "Learn about {$page->primary_keyword}, compare the important options, and make a confident decision."), 160, ''),
             'slug' => $slug,
@@ -573,6 +575,30 @@ class ContentPlannerService
         $normalized['other'] = $remaining;
 
         return ['results_analyzed' => $analyzed, ...$normalized];
+    }
+
+    private function normalizeSupportingAsset(ContentPlanPage $page, array $brief): array
+    {
+        $type = $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent);
+        $suggestion = is_array($brief['supporting_asset'] ?? null) ? $brief['supporting_asset'] : [];
+        $related = $type === 'collection' ? collect($brief['related_collections'] ?? []) : collect($brief['related_products'] ?? []);
+        $matchingAsset = $related->first();
+        $assetTitle = trim((string) ($suggestion['title'] ?? data_get($matchingAsset, 'title', is_string($matchingAsset) ? $matchingAsset : '')));
+        if ($assetTitle === '') {
+            $assetTitle = Str::headline($page->primary_keyword);
+        }
+        $exists = filter_var($suggestion['exists_in_store'] ?? null, FILTER_VALIDATE_BOOLEAN);
+        if ($matchingAsset) {
+            $exists = true;
+        }
+
+        return [
+            'type' => $type,
+            'title' => $assetTitle,
+            'exists_in_store' => $exists,
+            'reason' => Str::of((string) ($suggestion['reason'] ?? "Use the article to explain this {$type} topic and guide readers to the relevant store page."))->words(18, '')->toString(),
+            'internal_link_anchor' => trim((string) ($suggestion['internal_link_anchor'] ?? $assetTitle)),
+        ];
     }
 
     private function candidateIsUsable(array $candidate, string $language): bool
