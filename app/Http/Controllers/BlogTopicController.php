@@ -5,10 +5,13 @@ namespace App\Http\Controllers;
 use App\Models\AIGeneration;
 use App\Models\Blog;
 use App\Models\BlogTopic;
+use App\Models\ContentPlanPage;
+use App\Models\ContentResearchProject;
 use App\Models\ShopifyCollection;
 use App\Models\ShopifyStore;
 use App\Services\BlogGenerationService;
 use App\Services\BlogTopicService;
+use App\Services\ContentPlannerService;
 use App\Services\CreditService;
 use App\Services\PlanLimitService;
 use App\Support\PlanFeatureGate;
@@ -61,6 +64,27 @@ class BlogTopicController extends Controller
             ->orderByDesc('opportunity_score')
             ->get();
 
+        $latestResearchProject = ContentResearchProject::query()
+            ->forAccount($accountId)
+            ->with(['clusters.pages.blogTopic'])
+            ->latest('id')
+            ->first();
+
+        $researchProject = $latestResearchProject?->toArray();
+        if ($latestResearchProject && $researchProject) {
+            $researchProject['clusters'] = $latestResearchProject->clusters->map(function ($cluster) use ($request, $shopifyContext): array {
+                $data = $cluster->toArray();
+                $data['pages'] = $cluster->pages->map(function (ContentPlanPage $page) use ($request, $shopifyContext): array {
+                    return [
+                        ...$page->toArray(),
+                        'prepare_url' => $shopifyContext->decorate(route('content-plan-pages.prepare', $page), $request),
+                    ];
+                })->all();
+
+                return $data;
+            })->all();
+        }
+
         return Inertia::render('Topics/Index', [
             'stores' => ShopifyStore::query()
                 ->forAccount($accountId)
@@ -80,10 +104,11 @@ class BlogTopicController extends Controller
                 ->get(['id', 'shopify_store_id', 'shopify_collection_id', 'title', 'handle', 'product_count']),
             'latestGeneration' => $latestGeneration,
             'activeTopics' => $activeTopics,
+            'researchProject' => $researchProject,
         ]);
     }
 
-    public function generate(Request $request, ShopifyStore $store, BlogTopicService $topics, CreditService $credits, PlanLimitService $planLimits): RedirectResponse|JsonResponse
+    public function generate(Request $request, ShopifyStore $store, ContentPlannerService $planner, CreditService $credits, PlanLimitService $planLimits): RedirectResponse|JsonResponse
     {
         $this->authorize('create', BlogTopic::class);
         $this->authorize('view', $store);
@@ -91,7 +116,7 @@ class BlogTopicController extends Controller
 
         $validated = $request->validate([
             'seed_keyword' => ['nullable', 'string', 'max:160'],
-            'count' => ['required', 'integer', 'min:1', 'max:25'],
+            'count' => ['required', 'integer', 'min:2', 'max:8'],
             'target_country' => ['nullable', 'string', 'max:64'],
             'target_state' => ['nullable', 'string', 'max:64'],
             'target_city' => ['nullable', 'string', 'max:64'],
@@ -112,20 +137,6 @@ class BlogTopicController extends Controller
             ->where('shopify_store_id', $store->id)
             ->whereIn('id', $validated['collection_ids'] ?? [])
             ->get(['id', 'shopify_collection_id', 'title', 'handle', 'product_count']);
-
-        $recommendedLimit = $this->recommendedTopicLimit($store, $selectedCollections);
-
-        if ((int) $validated['count'] > $recommendedLimit) {
-            if ($request->expectsJson()) {
-                return response()->json([
-                    'message' => "This store data can support about {$recommendedLimit} unique topic ideas in one batch.",
-                ], 422);
-            }
-
-            return back()->withErrors([
-                'count' => "This store data can support about {$recommendedLimit} unique topic ideas in one batch. Select more collections, sync more products, or lower the topic count.",
-            ]);
-        }
 
         $validated['collections'] = $selectedCollections->map(fn (ShopifyCollection $collection) => [
             'id' => $collection->id,
@@ -151,17 +162,30 @@ class BlogTopicController extends Controller
         }
 
         try {
-            $generatedTopics = $topics->generate($store, $validated, $request->user());
+            $project = $planner->research($store, $validated, $request->user());
+            $credits->charge(
+                $store->account_id,
+                'topic_generation',
+                $credits->topicGenerationCost((int) $validated['count']),
+                $project,
+                $request->user(),
+                [
+                    'shopify_store_id' => $store->id,
+                    'topic_count' => (int) $validated['count'],
+                    'planned_page_count' => $project->pages()->count(),
+                ],
+            );
 
             if ($request->expectsJson()) {
                 return response()->json([
                     'status' => 'completed',
-                    'generation_id' => $generatedTopics->first()?->ai_generation_id,
-                    'topic_count' => $generatedTopics->count(),
+                    'project_id' => $project->id,
+                    'cluster_count' => $project->clusters()->count(),
+                    'planned_page_count' => $project->pages()->count(),
                 ]);
             }
 
-            return back()->with('status', 'Topic generation completed.');
+            return back()->with('status', 'Topical research completed.');
         } catch (Throwable $exception) {
             if ($request->expectsJson()) {
                 return response()->json(['message' => $exception->getMessage()], 422);
@@ -170,6 +194,25 @@ class BlogTopicController extends Controller
             return back()->withErrors([
                 'topics' => $exception->getMessage(),
             ]);
+        }
+    }
+
+    public function prepare(Request $request, ContentPlanPage $page, ContentPlannerService $planner): JsonResponse
+    {
+        $this->authorize('create', BlogTopic::class);
+        abort_unless($page->account_id === $request->user()->current_account_id, 404);
+        abort_unless(PlanFeatureGate::moduleAccess($request->user()->currentAccount)['topics'], 403);
+
+        try {
+            $topic = $planner->prepareBlog($page, $request->user());
+
+            return response()->json([
+                'status' => 'brief_ready',
+                'topic' => $topic->fresh(['store:id,name', 'blogs:id,blog_topic_id,title,status']),
+                'planned_page' => $page->fresh(),
+            ]);
+        } catch (Throwable $exception) {
+            return response()->json(['message' => $exception->getMessage()], 422);
         }
     }
 

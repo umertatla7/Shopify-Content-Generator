@@ -15,6 +15,8 @@ class StubAIProviderService implements AIProviderInterface
             'store_analysis' => $this->storeAnalysis(),
             'store_knowledge_base' => $this->knowledgeBase(),
             'topic_generation' => $this->topics((int) ($options['count'] ?? 5)),
+            'content_planner_clustering' => $this->contentClusters($options),
+            'content_serp_brief' => $this->serpBrief($options),
             'blog_generation' => $this->blog($title, $options['primary_keyword'] ?? 'shopify seo'),
             'blog_body_generation' => $this->blogBody($title, $options['primary_keyword'] ?? 'shopify seo', $options['estimated_article_size'] ?? '1,000 words'),
             'blog_image' => $this->blogImage($title, $options['primary_keyword'] ?? 'shopify seo'),
@@ -69,6 +71,60 @@ class StubAIProviderService implements AIProviderInterface
                 'related_collections' => [],
                 'opportunity_score' => min(95, 65 + $index),
             ])->all(),
+        ];
+    }
+
+    private function contentClusters(array $options): array
+    {
+        $candidates = collect($options['candidates'] ?? [])->filter(fn ($candidate) => filled($candidate['keyword'] ?? null));
+        $count = max(2, min(8, (int) ($options['cluster_count'] ?? 4)));
+        $chunks = $candidates->chunk(max(1, (int) ceil(max(1, $candidates->count()) / $count)))->take($count);
+
+        return ['clusters' => $chunks->values()->map(function ($items, int $index) use ($options): array {
+            $intent = $items->pluck('main_intent')->filter()->countBy()->sortDesc()->keys()->first() ?: 'informational';
+
+            return [
+                'name' => Str::headline(($index ? $intent.' ' : '').($options['seed_keyword'] ?? 'Content opportunities')),
+                'description' => 'A measured group of related content opportunities.',
+                'search_intent' => $intent,
+                'relevance_score' => max(65, 90 - ($index * 5)),
+                'pages' => $items->take(10)->map(fn (array $item): array => [
+                    'name' => Str::headline($item['keyword']),
+                    'primary_keyword' => $item['keyword'],
+                    'supporting_keywords' => [],
+                    'search_intent' => $item['main_intent'] ?: $intent,
+                    'recommended_content_type' => ($item['main_intent'] ?? null) === 'transactional' ? 'collection' : 'blog',
+                    'store_relevance_score' => max(60, 88 - ($index * 4)),
+                ])->all(),
+            ];
+        })->all()];
+    }
+
+    private function serpBrief(array $options): array
+    {
+        $keyword = (string) ($options['primary_keyword'] ?? 'shopify buying guide');
+        $title = Str::headline($options['title'] ?? $keyword);
+
+        return [
+            'title' => $title.': A Practical Buying Guide',
+            'title_options' => [$title.': A Practical Buying Guide', 'How to Choose '.$title, $title.' Explained'],
+            'search_intent' => 'informational',
+            'blog_intent' => 'Buying guide',
+            'recommended_content_type' => 'blog',
+            'intent_explanation' => 'The ranking pages primarily explain and compare the subject for shoppers.',
+            'meta_title' => Str::limit($title.' Buying Guide', 70, ''),
+            'meta_description' => Str::limit('Learn how to compare '.$keyword.', understand the important options, and choose the right fit with this practical guide.', 160, ''),
+            'slug' => Str::slug($title),
+            'estimated_article_size' => '1,200-1,600 words',
+            'suggested_outline' => [
+                ['heading' => 'What to know before you choose', 'word_count' => 220, 'bullet_points' => ['Answer the main search question directly.', 'Explain the important decision criteria.']],
+                ['heading' => 'How to compare the available options', 'word_count' => 320, 'bullet_points' => ['Compare key features and use cases.', 'Explain the trade-offs shoppers should understand.']],
+                ['heading' => 'Choosing the right option for your needs', 'word_count' => 300, 'bullet_points' => ['Match recommendations to different shopper needs.', 'Connect relevant store products and collections naturally.']],
+                ['heading' => 'Frequently asked questions', 'word_count' => 240, 'bullet_points' => ['Answer common SERP follow-up questions.', 'Resolve the main objections before purchase.']],
+            ],
+            'related_products' => [],
+            'related_collections' => [],
+            'internal_link_suggestions' => [],
         ];
     }
 

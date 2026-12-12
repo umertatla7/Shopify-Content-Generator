@@ -1,0 +1,152 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Account;
+use App\Models\ContentPlanPage;
+use App\Models\Product;
+use App\Models\ShopifyStore;
+use App\Models\User;
+use App\Services\AI\AIProviderInterface;
+use App\Services\AI\StubAIProviderService;
+use App\Services\ContentPlannerService;
+use App\Services\DataForSeoService;
+use App\Services\SearchResearchService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+class ContentPlannerServiceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->app->bind(AIProviderInterface::class, fn () => new StubAIProviderService);
+    }
+
+    public function test_research_builds_persistent_clusters_and_planned_pages_from_measured_keywords(): void
+    {
+        [$user, $store] = $this->workspace();
+        $candidates = collect(range(1, 24))->map(fn (int $index): array => [
+            'keyword' => "aftermarket wheels option {$index}",
+            'search_volume' => 1000 - ($index * 10),
+            'keyword_difficulty' => 20 + $index,
+            'cpc' => 1.25,
+            'competition' => .54,
+            'competition_level' => 'MEDIUM',
+            'monthly_searches' => [],
+            'search_volume_trend' => ['monthly' => 5],
+            'main_intent' => $index % 2 ? 'informational' : 'commercial',
+            'foreign_intent' => [],
+            'serp_item_types' => ['organic'],
+            'serp_results_count' => 1000,
+        ])->all();
+
+        $this->mock(DataForSeoService::class, function ($mock) use ($candidates): void {
+            $mock->shouldReceive('keywordCandidates')->once()->andReturn($candidates);
+        });
+
+        $project = app(ContentPlannerService::class)->research($store, [
+            'seed_keyword' => 'aftermarket wheels',
+            'count' => 4,
+            'target_country' => 'United States',
+            'target_language' => 'en',
+        ], $user);
+
+        $this->assertSame('completed', $project->status);
+        $this->assertSame(4, $project->clusters()->count());
+        $this->assertSame(24, $project->pages()->count());
+        $this->assertDatabaseHas('content_plan_pages', [
+            'shopify_store_id' => $store->id,
+            'primary_keyword' => 'aftermarket wheels option 1',
+        ]);
+    }
+
+    public function test_create_blog_prepares_serp_brief_before_outline_and_keeps_all_valid_results(): void
+    {
+        [$user, $store] = $this->workspace();
+        $candidates = collect(range(1, 12))->map(fn (int $index): array => [
+            'keyword' => "aftermarket wheels option {$index}",
+            'search_volume' => 900 - ($index * 10),
+            'keyword_difficulty' => 30,
+            'cpc' => 1.1,
+            'competition' => .4,
+            'main_intent' => 'informational',
+            'monthly_searches' => [],
+            'search_volume_trend' => [],
+            'foreign_intent' => [],
+            'serp_item_types' => ['organic'],
+            'serp_results_count' => 1000,
+        ])->all();
+        $this->mock(DataForSeoService::class, fn ($mock) => $mock->shouldReceive('keywordCandidates')->once()->andReturn($candidates));
+        $sources = collect(range(1, 8))->map(fn (int $index): array => [
+            'title' => "Ranking page {$index}",
+            'url' => "https://example{$index}.com/guide",
+            'domain' => "example{$index}.com",
+            'site_name' => "Example {$index}",
+            'word_count' => $index < 6 ? 1200 : 0,
+            'headings' => $index < 6 ? ['Buying guide'] : [],
+            'content_analyzed' => $index < 6,
+            'search_summary' => 'Measured organic result.',
+        ])->all();
+        $this->mock(SearchResearchService::class, function ($mock) use ($sources): void {
+            $mock->shouldReceive('research')->once()->andReturn([
+                'query' => 'aftermarket wheels option 1',
+                'sources' => $sources,
+                'search_result_count' => 10,
+                'validated_source_count' => 8,
+                'target_word_count' => 1200,
+                'rule' => 'SERP evidence only.',
+            ]);
+        });
+
+        $planner = app(ContentPlannerService::class);
+        $project = $planner->research($store, [
+            'seed_keyword' => 'aftermarket wheels',
+            'count' => 2,
+            'target_country' => 'United States',
+            'target_language' => 'en',
+        ], $user);
+        /** @var ContentPlanPage $page */
+        $page = $project->pages()->firstOrFail();
+        $topic = $planner->prepareBlog($page, $user);
+
+        $this->assertCount(8, data_get($topic->response, 'research.sources'));
+        $this->assertNotEmpty($topic->suggested_outline);
+        $this->assertSame('brief_ready', $page->fresh()->status);
+        $this->assertSame($topic->id, $page->fresh()->blog_topic_id);
+        $this->assertDatabaseHas('ai_generations', ['type' => 'serp_blog_brief', 'status' => 'completed']);
+    }
+
+    private function workspace(): array
+    {
+        $user = User::factory()->create();
+        $account = Account::query()->create([
+            'owner_id' => $user->id,
+            'name' => 'Wheel Store',
+            'slug' => 'wheel-store',
+            'plan_key' => 'growth',
+        ]);
+        $store = ShopifyStore::query()->create([
+            'account_id' => $account->id,
+            'connected_by' => $user->id,
+            'name' => 'Wheel Store',
+            'shop_domain' => 'wheels.myshopify.com',
+            'shop_url' => 'https://wheels.myshopify.com',
+            'country' => 'United States',
+            'default_language' => 'en',
+            'status' => 'connected',
+        ]);
+        Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'shopify_product_id' => 'gid://shopify/Product/1',
+            'title' => 'Aftermarket Alloy Wheel',
+            'product_type' => 'Wheels',
+            'status' => 'active',
+        ]);
+
+        return [$user, $store];
+    }
+}

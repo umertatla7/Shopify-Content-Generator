@@ -154,6 +154,7 @@ Route::middleware('auth')->group(function (): void {
 
     Route::get('/topics', [BlogTopicController::class, 'index'])->name('topics.index');
     Route::post('/stores/{store}/topics', [BlogTopicController::class, 'generate'])->name('topics.generate');
+    Route::post('/content-plan-pages/{page}/prepare', [BlogTopicController::class, 'prepare'])->name('content-plan-pages.prepare');
     Route::patch('/topics/{topic}', [BlogTopicController::class, 'update'])->name('topics.update');
     Route::post('/topics/{topic}/approve', [BlogTopicController::class, 'approve'])->name('topics.approve');
     Route::post('/topics/{topic}/reject', [BlogTopicController::class, 'reject'])->name('topics.reject');

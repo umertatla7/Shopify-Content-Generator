@@ -19,16 +19,16 @@ class SearchResearchService
         return $this->search->keywordDifficulties($keywords);
     }
 
-    public function research(string $query, ?string $ownDomain = null): array
+    public function research(string $query, ?string $ownDomain = null, int $limit = 10, int $locationCode = 2840, string $languageCode = 'en'): array
     {
-        $results = collect($this->search->organicResults($query, 10))
+        $results = collect($this->search->organicResults($query, $limit, $locationCode, $languageCode))
             ->map(fn (array $result): array => $this->normalizeResult($result))
             ->filter(fn (array $result): bool => filled($result['url'] ?? null));
         $publicResults = $results
             ->reject(fn (array $result): bool => $ownDomain && $this->domain($result['url'] ?? '') === $this->domain($ownDomain))
             ->reject(fn (array $result): bool => $this->isSearchEngineDomain($this->domain($result['url'] ?? '')))
             ->filter(fn (array $result): bool => $this->safePublicUrl($result['url'] ?? ''));
-        $sources = $publicResults->take(6)
+        $sources = $publicResults->take($limit)
             ->map(function (array $result): array {
                 $page = $this->pageFacts((string) $result['url']);
 
@@ -39,6 +39,7 @@ class SearchResearchService
                     'site_name' => $this->siteName($this->domain((string) $result['url'])),
                     'word_count' => $page['word_count'],
                     'headings' => $page['headings'],
+                    'content_analyzed' => $page['word_count'] > 0 || count($page['headings']) > 0,
                     'search_summary' => Str::limit((string) ($result['description'] ?? ''), 300),
                 ];
             })->values();

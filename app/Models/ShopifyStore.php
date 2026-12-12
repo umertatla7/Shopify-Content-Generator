@@ -116,6 +116,11 @@ class ShopifyStore extends Model
         return $this->hasMany(SupportTicket::class);
     }
 
+    public function contentResearchProjects(): HasMany
+    {
+        return $this->hasMany(ContentResearchProject::class);
+    }
+
     public function latestVisibilityReport(): HasOne
     {
         return $this->hasOne(AeoGeoVisibilityReport::class)->latestOfMany();

@@ -1,0 +1,444 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\AIGeneration;
+use App\Models\Blog;
+use App\Models\BlogTopic;
+use App\Models\ContentKeywordCluster;
+use App\Models\ContentPlanPage;
+use App\Models\ContentResearchProject;
+use App\Models\ShopifyStore;
+use App\Models\User;
+use App\Services\AI\AIProviderService;
+use Illuminate\Support\Arr;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
+use RuntimeException;
+use Throwable;
+
+class ContentPlannerService
+{
+    public function __construct(
+        private readonly DataForSeoService $dataForSeo,
+        private readonly SearchResearchService $searchResearch,
+        private readonly AIProviderService $ai,
+    ) {}
+
+    public function research(ShopifyStore $store, array $options, ?User $user = null): ContentResearchProject
+    {
+        @set_time_limit((int) config('services.openai.long_task_timeout', 180));
+        $seed = trim((string) ($options['seed_keyword'] ?? ''));
+        if ($seed === '') {
+            throw new RuntimeException('Enter a seed keyword before starting research.');
+        }
+
+        $clusterCount = max(2, min(8, (int) ($options['count'] ?? 4)));
+        $language = $this->languageCode($options['target_language'] ?? $store->primary_locale ?? $store->default_language);
+        $location = $this->locationCode($options['target_country'] ?? $store->country);
+        $project = ContentResearchProject::query()->create([
+            'account_id' => $store->account_id,
+            'shopify_store_id' => $store->id,
+            'created_by' => $user?->id,
+            'seed_keyword' => $seed,
+            'target_country' => $options['target_country'] ?? $store->country,
+            'target_language' => $language,
+            'status' => 'running',
+            'options' => [...$options, 'location_code' => $location, 'cluster_count' => $clusterCount],
+        ]);
+
+        try {
+            $candidates = collect($this->dataForSeo->keywordCandidates($seed, 120, $location, $language))
+                ->filter(fn (array $candidate): bool => $this->candidateIsUsable($candidate, $language))
+                ->take(120)
+                ->values();
+
+            if ($candidates->isEmpty()) {
+                throw new RuntimeException('DataForSEO did not return measurable keyword opportunities for this seed and location.');
+            }
+
+            $catalog = $this->catalogContext($store);
+            $result = $this->ai->generate($this->clusterPrompt($seed, $clusterCount, $candidates, $catalog), [
+                'type' => 'content_planner_clustering',
+                'seed_keyword' => $seed,
+                'cluster_count' => $clusterCount,
+                'candidates' => $candidates->all(),
+            ]);
+            $payload = $this->ai->decodeJson($result['content'], ['clusters' => []]);
+            $clusters = collect($payload['clusters'] ?? []);
+            if ($clusters->isEmpty()) {
+                $clusters = $this->fallbackClusters($seed, $clusterCount, $candidates);
+            }
+
+            DB::transaction(function () use ($project, $clusters, $candidates, $store, $seed): void {
+                $candidateMap = $candidates->keyBy(fn (array $candidate): string => mb_strtolower(trim($candidate['keyword'])));
+                foreach ($clusters->take(8)->values() as $clusterPosition => $clusterData) {
+                    $pages = $this->validClusterPages($clusterData, $candidateMap)->take(10);
+                    if ($pages->isEmpty()) {
+                        continue;
+                    }
+
+                    $cluster = ContentKeywordCluster::query()->create([
+                        'account_id' => $store->account_id,
+                        'content_research_project_id' => $project->id,
+                        'name' => trim((string) ($clusterData['name'] ?? 'Keyword cluster')),
+                        'description' => $clusterData['description'] ?? null,
+                        'search_intent' => $clusterData['search_intent'] ?? $this->dominantIntent($pages),
+                        'relevance_score' => $this->boundedScore($clusterData['relevance_score'] ?? 75),
+                        'combined_search_volume' => $pages->sum(fn (array $page): int => (int) data_get($page, 'metric.search_volume', 0)),
+                        'position' => $clusterPosition,
+                        'metadata' => ['seed_keyword' => $seed],
+                    ]);
+
+                    foreach ($pages->values() as $pagePosition => $pageData) {
+                        $metric = $pageData['metric'];
+                        $relevance = $this->boundedScore($pageData['store_relevance_score'] ?? $pageData['relevance_score'] ?? 70);
+                        $difficulty = data_get($metric, 'keyword_difficulty');
+                        $volume = data_get($metric, 'search_volume');
+
+                        ContentPlanPage::query()->create([
+                            'account_id' => $store->account_id,
+                            'shopify_store_id' => $store->id,
+                            'content_research_project_id' => $project->id,
+                            'content_keyword_cluster_id' => $cluster->id,
+                            'name' => trim((string) ($pageData['name'] ?? Str::headline($metric['keyword']))),
+                            'primary_keyword' => $metric['keyword'],
+                            'supporting_keywords' => $pageData['supporting_keywords'],
+                            'search_intent' => $pageData['search_intent'] ?? $metric['main_intent'] ?? 'informational',
+                            'recommended_content_type' => $this->contentType($pageData['recommended_content_type'] ?? null, $metric['main_intent'] ?? null),
+                            'search_volume' => is_numeric($volume) ? (int) $volume : null,
+                            'keyword_difficulty' => is_numeric($difficulty) ? (int) $difficulty : null,
+                            'cpc' => is_numeric($metric['cpc'] ?? null) ? (float) $metric['cpc'] : null,
+                            'competition' => is_numeric($metric['competition'] ?? null) ? (float) $metric['competition'] : null,
+                            'opportunity_score' => $this->opportunityScore($volume, $difficulty, $relevance),
+                            'store_relevance_score' => $relevance,
+                            'coverage_status' => $this->coverageStatus($store, $metric['keyword']),
+                            'position' => $pagePosition,
+                            'metrics' => $metric,
+                        ]);
+                    }
+                }
+
+                $savedClusterCount = $project->clusters()->count();
+                $savedPageCount = $project->pages()->count();
+                if ($savedClusterCount < 2 || $savedPageCount < 2) {
+                    throw new RuntimeException('AI could not organize the measured keywords into enough valid clusters. No credits were charged; try a more specific seed keyword.');
+                }
+
+                $project->update([
+                    'status' => 'completed',
+                    'candidate_keyword_count' => $candidates->count(),
+                    'cluster_count' => $savedClusterCount,
+                    'summary' => [
+                        'planned_page_count' => $savedPageCount,
+                        'methodology' => 'DataForSEO keyword discovery and measurements, followed by AI semantic filtering and clustering.',
+                    ],
+                    'completed_at' => now(),
+                ]);
+            });
+
+            return $project->fresh(['clusters.pages']);
+        } catch (Throwable $exception) {
+            $project->update(['status' => 'failed', 'error_message' => $exception->getMessage()]);
+            throw $exception;
+        }
+    }
+
+    public function prepareBlog(ContentPlanPage $page, ?User $user = null): BlogTopic
+    {
+        @set_time_limit((int) config('services.openai.long_task_timeout', 180));
+        $page->loadMissing(['store.knowledgeBase', 'project', 'cluster']);
+        if ($page->blogTopic) {
+            return $page->blogTopic->fresh();
+        }
+
+        $location = (int) data_get($page->project?->options, 'location_code', 2840);
+        $language = $this->languageCode($page->project?->target_language ?: $page->store?->default_language);
+        $research = $this->searchResearch->research(
+            $page->primary_keyword,
+            $page->store?->shop_domain,
+            10,
+            $location,
+            $language,
+        );
+
+        $sourceCount = count($research['sources'] ?? []);
+        if ($sourceCount < 5) {
+            throw new RuntimeException("SERP analysis found only {$sourceCount} usable organic results. At least 5 are required before setting a blog topic; try another keyword or location.");
+        }
+
+        $result = $this->ai->generate($this->briefPrompt($page, $research), [
+            'type' => 'content_serp_brief',
+            'title' => $page->name,
+            'primary_keyword' => $page->primary_keyword,
+            'supporting_keywords' => $page->supporting_keywords,
+            'research' => $research,
+        ]);
+        $brief = $this->ai->decodeJson($result['content'], []);
+        $brief = $this->normalizeBrief($page, $research, $brief);
+
+        return DB::transaction(function () use ($page, $user, $research, $brief, $result): BlogTopic {
+            $generation = AIGeneration::query()->create([
+                'account_id' => $page->account_id,
+                'shopify_store_id' => $page->shopify_store_id,
+                'user_id' => $user?->id,
+                'provider' => $result['provider'],
+                'model' => $result['model'],
+                'type' => 'serp_blog_brief',
+                'status' => 'completed',
+                'prompt' => 'Prepared from content plan page '.$page->id,
+                'response' => $result['content'],
+                'token_usage' => $result['usage'],
+                'started_at' => now(),
+                'completed_at' => now(),
+            ]);
+
+            $topic = BlogTopic::query()->create([
+                'account_id' => $page->account_id,
+                'shopify_store_id' => $page->shopify_store_id,
+                'ai_generation_id' => $generation->id,
+                'title' => $brief['title'],
+                'primary_keyword' => $page->primary_keyword,
+                'secondary_keywords' => $page->supporting_keywords ?? [],
+                'search_intent' => $brief['search_intent'],
+                'suggested_outline' => $brief['suggested_outline'],
+                'related_products' => $brief['related_products'],
+                'related_collections' => $brief['related_collections'],
+                'opportunity_score' => $page->opportunity_score,
+                'estimated_article_size' => $brief['estimated_article_size'],
+                'target_region' => $page->project?->target_country,
+                'target_language' => $page->project?->target_language,
+                'tone' => $page->store?->brand_tone,
+                'product_category' => $page->cluster?->name,
+                'status' => 'generated',
+                'response' => [
+                    'blog_intent' => $brief['blog_intent'],
+                    'recommended_content_type' => $brief['recommended_content_type'],
+                    'intent_explanation' => $brief['intent_explanation'],
+                    'title_options' => $brief['title_options'],
+                    'internal_link_suggestions' => $brief['internal_link_suggestions'],
+                    'research' => $research,
+                    'selected_sources' => $research['sources'] ?? [],
+                    'planner' => [
+                        'project_id' => $page->content_research_project_id,
+                        'cluster_id' => $page->content_keyword_cluster_id,
+                        'page_id' => $page->id,
+                        'keyword_difficulty' => $page->keyword_difficulty,
+                        'search_volume' => $page->search_volume,
+                    ],
+                    'draft_metadata' => [
+                        'meta_title' => $brief['meta_title'],
+                        'meta_description' => $brief['meta_description'],
+                        'slug' => $brief['slug'],
+                    ],
+                ],
+            ]);
+
+            $page->update([
+                'blog_topic_id' => $topic->id,
+                'status' => 'brief_ready',
+                'recommended_content_type' => $brief['recommended_content_type'],
+                'serp_analysis' => [
+                    ...$research,
+                    'search_intent' => $brief['search_intent'],
+                    'recommended_content_type' => $brief['recommended_content_type'],
+                    'intent_explanation' => $brief['intent_explanation'],
+                ],
+                'serp_analyzed_at' => now(),
+            ]);
+
+            return $topic;
+        });
+    }
+
+    private function clusterPrompt(string $seed, int $clusterCount, Collection $candidates, array $catalog): string
+    {
+        $promptCandidates = $candidates->map(fn (array $candidate): array => Arr::only($candidate, [
+            'keyword',
+            'search_volume',
+            'keyword_difficulty',
+            'cpc',
+            'competition',
+            'competition_level',
+            'search_volume_trend',
+            'main_intent',
+            'foreign_intent',
+            'serp_item_types',
+        ]))->values()->all();
+
+        return 'Act as a semantic SEO content planner. Use only the supplied keyword candidates; never invent search volume, KD, CPC, competition, or intent. Remove candidates that drift from the seed or the store catalog. Build '.$clusterCount.' useful topical clusters. Each cluster must contain 5-10 distinct planned content pages when the supplied data supports them. A planned page is a content target, not a final article title. Give every page one primary_keyword from the supplied candidates and 2-8 supporting_keywords from the supplied candidates that share the same search intent. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
+            'seed_keyword' => $seed,
+            'store_catalog' => $catalog,
+            'keyword_candidates' => $promptCandidates,
+        ]);
+    }
+
+    private function briefPrompt(ContentPlanPage $page, array $research): string
+    {
+        return 'Analyze the complete supplied organic first-page SERP before setting the blog topic. Classify the dominant intent and recommended asset type from the ranking-page mix. If collection or product pages dominate, report that honestly; do not force blog intent. Then create an editable SEO brief grounded only in the selected planned page, its keyword set, the SERP evidence, and the store catalog. Return JSON only: {"title":"","title_options":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving","recommended_content_type":"blog|collection|product","intent_explanation":"","meta_title":"","meta_description":"","slug":"","estimated_article_size":"1200-1600 words","suggested_outline":[{"heading":"","word_count":180,"bullet_points":[]}],"related_products":[],"related_collections":[],"internal_link_suggestions":[]}. '.json_encode([
+            'planned_page' => [
+                'name' => $page->name,
+                'primary_keyword' => $page->primary_keyword,
+                'supporting_keywords' => $page->supporting_keywords,
+                'measured_intent' => $page->search_intent,
+                'recommended_content_type' => $page->recommended_content_type,
+            ],
+            'serp_results' => $research['sources'] ?? [],
+            'store' => $page->store?->only(['name', 'country', 'default_language', 'brand_tone']),
+            'products' => $page->store?->products()->limit(20)->get(['id', 'title', 'handle', 'product_type'])->toArray(),
+            'collections' => $page->store?->collections()->limit(15)->get(['id', 'title', 'handle'])->toArray(),
+            'existing_blogs' => Blog::query()->forAccount($page->account_id)->where('shopify_store_id', $page->shopify_store_id)->limit(30)->get(['title', 'primary_keyword'])->toArray(),
+        ]);
+    }
+
+    private function validClusterPages(array $cluster, Collection $candidateMap): Collection
+    {
+        return collect($cluster['pages'] ?? [])->map(function (array $page) use ($candidateMap): ?array {
+            $primary = mb_strtolower(trim((string) ($page['primary_keyword'] ?? '')));
+            $metric = $candidateMap->get($primary);
+            if (! $metric) {
+                return null;
+            }
+
+            $supporting = collect($page['supporting_keywords'] ?? [])
+                ->map(fn ($keyword) => trim((string) $keyword))
+                ->filter(fn (string $keyword): bool => $candidateMap->has(mb_strtolower($keyword)) && mb_strtolower($keyword) !== $primary)
+                ->unique(fn (string $keyword): string => mb_strtolower($keyword))
+                ->take(8)
+                ->values()
+                ->all();
+
+            return [...$page, 'metric' => $metric, 'supporting_keywords' => $supporting];
+        })->filter()->unique(fn (array $page): string => mb_strtolower($page['metric']['keyword']))->values();
+    }
+
+    private function fallbackClusters(string $seed, int $clusterCount, Collection $candidates): Collection
+    {
+        return $candidates->groupBy(fn (array $candidate): string => $candidate['main_intent'] ?: 'informational')
+            ->take($clusterCount)
+            ->map(fn (Collection $items, string $intent): array => [
+                'name' => Str::headline($intent.' '.$seed),
+                'description' => 'Measured keyword opportunities related to '.$seed.'.',
+                'search_intent' => $intent,
+                'relevance_score' => 70,
+                'pages' => $items->take(10)->map(fn (array $item): array => [
+                    'name' => Str::headline($item['keyword']),
+                    'primary_keyword' => $item['keyword'],
+                    'supporting_keywords' => [],
+                    'search_intent' => $item['main_intent'] ?: $intent,
+                    'recommended_content_type' => $this->contentType(null, $item['main_intent'] ?? null),
+                    'store_relevance_score' => 70,
+                ])->all(),
+            ])->values();
+    }
+
+    private function normalizeBrief(ContentPlanPage $page, array $research, array $brief): array
+    {
+        $title = trim((string) ($brief['title'] ?? $page->name));
+        $outline = collect($brief['suggested_outline'] ?? [])->map(fn ($section): array => [
+            'heading' => trim((string) ($section['heading'] ?? '')),
+            'word_count' => max(80, min(500, (int) ($section['word_count'] ?? 180))),
+            'bullet_points' => collect($section['bullet_points'] ?? [])->map(fn ($point) => trim((string) $point))->filter()->take(5)->values()->all(),
+        ])->filter(fn (array $section): bool => $section['heading'] !== '')->values();
+        if ($outline->isEmpty()) {
+            $outline = collect([
+                ['heading' => 'What shoppers should know', 'word_count' => 220, 'bullet_points' => ['Answer the main search need directly.', 'Explain the most important decision criteria.']],
+                ['heading' => 'How to compare the available options', 'word_count' => 320, 'bullet_points' => ['Compare the relevant options and use cases.', 'Connect recommendations to store products or collections.']],
+                ['heading' => 'Common questions', 'word_count' => 220, 'bullet_points' => ['Answer important follow-up questions from the SERP.']],
+            ]);
+        }
+
+        return [
+            'title' => $title,
+            'title_options' => collect($brief['title_options'] ?? [$title])->prepend($title)->filter()->unique()->take(3)->values()->all(),
+            'search_intent' => $brief['search_intent'] ?? $page->search_intent ?? 'informational',
+            'blog_intent' => $brief['blog_intent'] ?? 'Informational',
+            'recommended_content_type' => $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent),
+            'intent_explanation' => $brief['intent_explanation'] ?? 'Based on the organic pages ranking for the selected primary keyword.',
+            'meta_title' => Str::limit((string) ($brief['meta_title'] ?? $title), 70, ''),
+            'meta_description' => Str::limit((string) ($brief['meta_description'] ?? "Learn about {$page->primary_keyword}, compare the important options, and make a confident decision."), 160, ''),
+            'slug' => Str::slug((string) ($brief['slug'] ?? $title)),
+            'estimated_article_size' => $brief['estimated_article_size'] ?? (($research['target_word_count'] ?? null) ? $research['target_word_count'].' words' : '1,200-1,600 words'),
+            'suggested_outline' => $outline->all(),
+            'related_products' => collect($brief['related_products'] ?? [])->take(12)->values()->all(),
+            'related_collections' => collect($brief['related_collections'] ?? [])->take(10)->values()->all(),
+            'internal_link_suggestions' => collect($brief['internal_link_suggestions'] ?? [])->take(12)->values()->all(),
+        ];
+    }
+
+    private function candidateIsUsable(array $candidate, string $language): bool
+    {
+        return filled($candidate['keyword'] ?? null)
+            && (int) ($candidate['search_volume'] ?? 0) > 0
+            && ! data_get($candidate, 'is_another_language', false)
+            && mb_strlen((string) $candidate['keyword']) <= 255;
+    }
+
+    private function catalogContext(ShopifyStore $store): array
+    {
+        return [
+            'store' => $store->only(['name', 'country', 'default_language', 'brand_tone']),
+            'product_types' => $store->products()->whereNotNull('product_type')->select('product_type')->distinct()->limit(30)->pluck('product_type')->filter()->values()->all(),
+            'products' => $store->products()->limit(35)->pluck('title')->all(),
+            'collections' => $store->collections()->limit(20)->pluck('title')->all(),
+            'existing_blog_keywords' => Blog::query()->forAccount($store->account_id)->where('shopify_store_id', $store->id)->whereNotNull('primary_keyword')->pluck('primary_keyword')->take(100)->all(),
+        ];
+    }
+
+    private function coverageStatus(ShopifyStore $store, string $keyword): string
+    {
+        $normalized = mb_strtolower(trim($keyword));
+        $covered = Blog::query()->forAccount($store->account_id)->where('shopify_store_id', $store->id)
+            ->where(function ($query) use ($normalized): void {
+                $query->whereRaw('LOWER(primary_keyword) = ?', [$normalized])->orWhereRaw('LOWER(title) LIKE ?', ['%'.$normalized.'%']);
+            })->exists();
+
+        return $covered ? 'covered' : 'not_covered';
+    }
+
+    private function opportunityScore(mixed $volume, mixed $difficulty, int $relevance): int
+    {
+        $volumeScore = min(100, log10(max(1, (int) $volume) + 1) * 25);
+        $difficultyScore = 100 - max(0, min(100, (int) ($difficulty ?? 50)));
+
+        return $this->boundedScore(round(($relevance * .45) + ($volumeScore * .25) + ($difficultyScore * .30)));
+    }
+
+    private function contentType(?string $type, ?string $intent): string
+    {
+        $type = mb_strtolower(trim((string) $type));
+        if (in_array($type, ['blog', 'collection', 'product'], true)) {
+            return $type;
+        }
+
+        return in_array($intent, ['transactional'], true) ? 'collection' : 'blog';
+    }
+
+    private function dominantIntent(Collection $pages): string
+    {
+        return (string) $pages->pluck('search_intent')->filter()->countBy()->sortDesc()->keys()->first() ?: 'informational';
+    }
+
+    private function boundedScore(mixed $score): int
+    {
+        return max(0, min(100, (int) round((float) $score)));
+    }
+
+    private function languageCode(?string $language): string
+    {
+        return mb_strtolower(substr(trim((string) ($language ?: 'en')), 0, 2));
+    }
+
+    private function locationCode(?string $country): int
+    {
+        return match (mb_strtolower(trim((string) $country))) {
+            'united kingdom', 'uk', 'gb' => 2826,
+            'canada', 'ca' => 2124,
+            'australia', 'au' => 2036,
+            'pakistan', 'pk' => 2586,
+            'india', 'in' => 2356,
+            default => 2840,
+        };
+    }
+}

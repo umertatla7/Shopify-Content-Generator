@@ -88,4 +88,41 @@ class DataForSeoServiceTest extends TestCase
         Http::assertSent(fn ($request) => $request->url() === 'https://api.dataforseo.test/v3/dataforseo_labs/google/bulk_keyword_difficulty/live'
             && $request[0]['keywords'] === ['used snowboard', 'snowboard guide']);
     }
+
+    public function test_it_combines_and_normalizes_measured_keyword_candidates(): void
+    {
+        config()->set('services.dataforseo.login', 'login');
+        config()->set('services.dataforseo.password', 'password');
+        Http::fake([
+            '*keyword_suggestions*' => Http::response($this->keywordPayload('aftermarket wheels', 1200, 42), 200),
+            '*keyword_ideas*' => Http::response($this->keywordPayload('custom wheels', 900, 36), 200),
+        ]);
+
+        $candidates = app(DataForSeoService::class)->keywordCandidates('aftermarket wheels', 20);
+
+        $this->assertCount(2, $candidates);
+        $this->assertSame('aftermarket wheels', $candidates[0]['keyword']);
+        $this->assertSame(1200, $candidates[0]['search_volume']);
+        $this->assertSame(42, $candidates[0]['keyword_difficulty']);
+        $this->assertSame('commercial', $candidates[0]['main_intent']);
+    }
+
+    private function keywordPayload(string $keyword, int $volume, int $difficulty): array
+    {
+        return [
+            'status_code' => 20000,
+            'tasks' => [[
+                'status_code' => 20000,
+                'result' => [[
+                    'items' => [[
+                        'keyword' => $keyword,
+                        'keyword_info' => ['search_volume' => $volume, 'cpc' => 2.5, 'competition' => .7],
+                        'keyword_properties' => ['keyword_difficulty' => $difficulty],
+                        'search_intent_info' => ['main_intent' => 'commercial'],
+                        'serp_info' => ['serp_item_types' => ['organic']],
+                    ]],
+                ]],
+            ]],
+        ];
+    }
 }
