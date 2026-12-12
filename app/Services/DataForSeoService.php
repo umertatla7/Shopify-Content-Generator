@@ -124,7 +124,7 @@ class DataForSeoService
             ->all();
     }
 
-    public function keywordDifficulties(array $keywords): array
+    public function keywordDifficulties(array $keywords, int $locationCode = 2840, string $languageCode = 'en'): array
     {
         $keywords = collect($keywords)
             ->filter(fn ($keyword) => is_string($keyword) && mb_strlen(trim($keyword)) >= 3)
@@ -139,8 +139,8 @@ class DataForSeoService
 
         $payload = $this->post('/v3/dataforseo_labs/google/bulk_keyword_difficulty/live', [[
             'keywords' => $keywords->all(),
-            'language_code' => 'en',
-            'location_code' => 2840,
+            'language_code' => $languageCode,
+            'location_code' => $locationCode,
         ]]);
 
         return collect(Arr::get($payload, 'tasks.0.result.0.items', []))

@@ -12,6 +12,7 @@ use App\Models\ShopifyStore;
 use App\Models\User;
 use App\Services\AI\AIProviderService;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -25,6 +26,51 @@ class ContentPlannerService
         private readonly SearchResearchService $searchResearch,
         private readonly AIProviderService $ai,
     ) {}
+
+    public function backfillKeywordDifficulties(ContentResearchProject $project): void
+    {
+        $project->loadMissing('pages');
+        $missingPages = $project->pages->filter(fn (ContentPlanPage $page): bool => ! is_numeric($page->keyword_difficulty));
+        if ($missingPages->isEmpty()) {
+            return;
+        }
+
+        $lastAttempt = data_get($project->summary, 'kd_last_attempted_at');
+        if ($lastAttempt && Carbon::parse($lastAttempt)->isAfter(now()->subHours(6))) {
+            return;
+        }
+
+        $location = (int) data_get($project->options, 'location_code', 2840);
+        $language = $this->languageCode($project->target_language);
+        $keywords = $missingPages->pluck('primary_keyword')->filter()->unique()->values()->all();
+        $difficulties = [];
+
+        try {
+            $difficulties = $this->dataForSeo->keywordDifficulties($keywords, $location, $language);
+            if ($location !== 2840 && collect($difficulties)->filter(fn ($value): bool => is_numeric($value))->count() < $missingPages->count()) {
+                $usDifficulties = $this->dataForSeo->keywordDifficulties($keywords, 2840, $language);
+                $difficulties = [...$difficulties, ...collect($usDifficulties)->filter(fn ($value): bool => is_numeric($value))->all()];
+            }
+
+            foreach ($missingPages as $page) {
+                $difficulty = $difficulties[mb_strtolower(trim($page->primary_keyword))] ?? null;
+                if (! is_numeric($difficulty)) {
+                    continue;
+                }
+
+                $metrics = $page->metrics ?? [];
+                $metrics['keyword_difficulty'] = (int) $difficulty;
+                $page->update(['keyword_difficulty' => (int) $difficulty, 'metrics' => $metrics]);
+            }
+        } catch (Throwable) {
+            // The overview remains usable when the optional enrichment endpoint is unavailable.
+        } finally {
+            $summary = $project->summary ?? [];
+            $summary['kd_last_attempted_at'] = now()->toIso8601String();
+            $summary['kd_measured_page_count'] = $project->pages()->whereNotNull('keyword_difficulty')->count();
+            $project->update(['summary' => $summary]);
+        }
+    }
 
     public function research(ShopifyStore $store, array $options, ?User $user = null): ContentResearchProject
     {
@@ -58,6 +104,8 @@ class ContentPlannerService
             if ($candidates->isEmpty()) {
                 throw new RuntimeException('DataForSEO did not return measurable keyword opportunities for this seed and location.');
             }
+
+            $candidates = $this->enrichKeywordDifficulties($candidates, $location, $language);
 
             $catalog = $this->catalogContext($store);
             $result = $this->ai->generate($this->clusterPrompt($seed, $clusterCount, $candidates, $catalog), [
@@ -156,35 +204,11 @@ class ContentPlannerService
 
         $location = (int) data_get($page->project?->options, 'location_code', 2840);
         $language = $this->languageCode($page->project?->target_language ?: $page->store?->default_language);
-        $research = $this->searchResearch->research(
-            $page->primary_keyword,
-            $page->store?->shop_domain,
-            10,
-            $location,
-            $language,
-        );
-
-        if (count($research['sources'] ?? []) < 5 && $location !== 2840) {
-            $usResearch = $this->searchResearch->research(
-                $page->primary_keyword,
-                $page->store?->shop_domain,
-                10,
-                2840,
-                $language,
-            );
-            if (count($usResearch['sources'] ?? []) > count($research['sources'] ?? [])) {
-                $research = [
-                    ...$usResearch,
-                    'requested_location_code' => $location,
-                    'used_location_code' => 2840,
-                    'market_fallback' => 'United States',
-                ];
-            }
-        }
+        $research = $this->researchSerpWithFallbacks($page, $location, $language);
 
         $sourceCount = count($research['sources'] ?? []);
-        if ($sourceCount < 5) {
-            throw new RuntimeException("SERP analysis found only {$sourceCount} usable organic results. At least 5 are required before setting a blog topic; try another keyword or location.");
+        if ($sourceCount === 0) {
+            throw new RuntimeException('SERP analysis could not find a usable organic result for this page or its anchored seed keyword. Please run the research again.');
         }
 
         $result = $this->ai->generate($this->briefPrompt($page, $research), [
@@ -394,6 +418,98 @@ class ContentPlannerService
             && (int) ($candidate['search_volume'] ?? 0) > 0
             && ! data_get($candidate, 'is_another_language', false)
             && mb_strlen((string) $candidate['keyword']) <= 255;
+    }
+
+    private function enrichKeywordDifficulties(Collection $candidates, int $location, string $language): Collection
+    {
+        $missing = $candidates
+            ->filter(fn (array $candidate): bool => ! is_numeric($candidate['keyword_difficulty'] ?? null))
+            ->pluck('keyword')
+            ->filter()
+            ->values();
+
+        if ($missing->isEmpty()) {
+            return $candidates;
+        }
+
+        try {
+            $difficulties = $this->dataForSeo->keywordDifficulties($missing->all(), $location, $language);
+        } catch (Throwable) {
+            return $candidates;
+        }
+
+        return $candidates->map(function (array $candidate) use ($difficulties): array {
+            if (is_numeric($candidate['keyword_difficulty'] ?? null)) {
+                return $candidate;
+            }
+
+            $difficulty = $difficulties[mb_strtolower(trim((string) $candidate['keyword']))] ?? null;
+
+            return [...$candidate, 'keyword_difficulty' => is_numeric($difficulty) ? (int) $difficulty : null];
+        });
+    }
+
+    private function researchSerpWithFallbacks(ContentPlanPage $page, int $location, string $language): array
+    {
+        $queries = collect([
+            ['query' => $page->primary_keyword, 'location' => $location],
+            ['query' => $page->primary_keyword, 'location' => 2840],
+            ['query' => $page->project?->seed_keyword, 'location' => 2840],
+            ...collect($page->supporting_keywords ?? [])->take(3)->map(fn ($keyword): array => [
+                'query' => trim((string) $keyword),
+                'location' => 2840,
+            ])->all(),
+        ])->filter(fn (array $attempt): bool => filled($attempt['query']))
+            ->unique(fn (array $attempt): string => mb_strtolower($attempt['query']).':'.$attempt['location'])
+            ->values();
+
+        $sources = collect();
+        $research = null;
+        $attemptedQueries = [];
+        $lastException = null;
+
+        foreach ($queries as $attempt) {
+            try {
+                $result = $this->searchResearch->research(
+                    $attempt['query'],
+                    $page->store?->shop_domain,
+                    10,
+                    $attempt['location'],
+                    $language,
+                );
+                $research ??= $result;
+                $attemptedQueries[] = [
+                    'query' => $attempt['query'],
+                    'location_code' => $attempt['location'],
+                    'source_count' => count($result['sources'] ?? []),
+                ];
+                $sources = $sources->concat(collect($result['sources'] ?? [])->map(fn (array $source): array => [
+                    ...$source,
+                    'source_query' => $attempt['query'],
+                ]))->unique('url')->take(10)->values();
+
+                if ($sources->count() >= 5) {
+                    break;
+                }
+            } catch (Throwable $exception) {
+                $lastException = $exception;
+            }
+        }
+
+        if ($research === null) {
+            throw $lastException ?? new RuntimeException('SERP research is temporarily unavailable.');
+        }
+
+        return [
+            ...$research,
+            'sources' => $sources->all(),
+            'validated_source_count' => $sources->count(),
+            'requested_location_code' => $location,
+            'used_location_code' => collect($attemptedQueries)->contains(fn (array $attempt): bool => $attempt['location_code'] === 2840) ? 2840 : $location,
+            'market_fallback' => $location !== 2840 && collect($attemptedQueries)->contains(fn (array $attempt): bool => $attempt['location_code'] === 2840) ? 'United States' : null,
+            'attempted_queries' => $attemptedQueries,
+            'evidence_warning' => $sources->count() < 5 ? "Only {$sources->count()} unique organic references were available after anchored fallback searches; the brief was prepared with limited evidence." : null,
+        ];
     }
 
     private function keywordIsRelevantToSeed(string $keyword, string $seed): bool

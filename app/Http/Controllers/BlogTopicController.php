@@ -28,7 +28,7 @@ use Throwable;
 
 class BlogTopicController extends Controller
 {
-    public function index(Request $request): Response|RedirectResponse
+    public function index(Request $request, ContentPlannerService $planner): Response|RedirectResponse
     {
         if ($request->user()->isPlatformAdmin()) {
             return redirect()->route('admin.topics.index');
@@ -69,6 +69,11 @@ class BlogTopicController extends Controller
             ->with(['clusters.pages.blogTopic'])
             ->latest('id')
             ->first();
+
+        if ($latestResearchProject) {
+            $planner->backfillKeywordDifficulties($latestResearchProject);
+            $latestResearchProject->load(['clusters.pages.blogTopic']);
+        }
 
         $researchProject = $latestResearchProject?->toArray();
         if ($latestResearchProject && $researchProject) {

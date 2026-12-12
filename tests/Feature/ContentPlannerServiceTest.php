@@ -3,7 +3,9 @@
 namespace Tests\Feature;
 
 use App\Models\Account;
+use App\Models\ContentKeywordCluster;
 use App\Models\ContentPlanPage;
+use App\Models\ContentResearchProject;
 use App\Models\Product;
 use App\Models\ShopifyStore;
 use App\Models\User;
@@ -31,7 +33,7 @@ class ContentPlannerServiceTest extends TestCase
         $candidates = collect(range(1, 24))->map(fn (int $index): array => [
             'keyword' => $index === 24 ? 'aftermarket rims for sale' : "aftermarket wheels option {$index}",
             'search_volume' => 1000 - ($index * 10),
-            'keyword_difficulty' => 20 + $index,
+            'keyword_difficulty' => $index === 24 ? null : 20 + $index,
             'cpc' => 1.25,
             'competition' => .54,
             'competition_level' => 'MEDIUM',
@@ -50,6 +52,9 @@ class ContentPlannerServiceTest extends TestCase
 
         $this->mock(DataForSeoService::class, function ($mock) use ($candidates): void {
             $mock->shouldReceive('keywordCandidates')->once()->andReturn($candidates);
+            $mock->shouldReceive('keywordDifficulties')->once()->andReturn([
+                'aftermarket rims for sale' => 67,
+            ]);
         });
 
         $project = app(ContentPlannerService::class)->research($store, [
@@ -69,6 +74,7 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertDatabaseHas('content_plan_pages', [
             'shopify_store_id' => $store->id,
             'primary_keyword' => 'aftermarket rims for sale',
+            'keyword_difficulty' => 67,
         ]);
         $this->assertDatabaseMissing('content_plan_pages', [
             'shopify_store_id' => $store->id,
@@ -139,6 +145,46 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertSame('brief_ready', $page->fresh()->status);
         $this->assertSame($topic->id, $page->fresh()->blog_topic_id);
         $this->assertDatabaseHas('ai_generations', ['type' => 'serp_blog_brief', 'status' => 'completed']);
+    }
+
+    public function test_existing_project_backfills_missing_keyword_difficulty_with_us_fallback(): void
+    {
+        [$user, $store] = $this->workspace();
+        $project = ContentResearchProject::query()->create([
+            'account_id' => $store->account_id,
+            'shopify_store_id' => $store->id,
+            'created_by' => $user->id,
+            'seed_keyword' => 'aftermarket wheels',
+            'target_country' => 'Pakistan',
+            'target_language' => 'en',
+            'status' => 'completed',
+            'options' => ['location_code' => 2586],
+            'summary' => [],
+        ]);
+        $cluster = ContentKeywordCluster::query()->create([
+            'account_id' => $store->account_id,
+            'content_research_project_id' => $project->id,
+            'name' => 'Aftermarket wheels',
+        ]);
+        $page = ContentPlanPage::query()->create([
+            'account_id' => $store->account_id,
+            'shopify_store_id' => $store->id,
+            'content_research_project_id' => $project->id,
+            'content_keyword_cluster_id' => $cluster->id,
+            'name' => 'Aftermarket wheels',
+            'primary_keyword' => 'aftermarket wheels',
+        ]);
+
+        $this->mock(DataForSeoService::class, function ($mock): void {
+            $mock->shouldReceive('keywordDifficulties')->once()->with(['aftermarket wheels'], 2586, 'en')->andReturn([]);
+            $mock->shouldReceive('keywordDifficulties')->once()->with(['aftermarket wheels'], 2840, 'en')->andReturn(['aftermarket wheels' => 83]);
+        });
+
+        app(ContentPlannerService::class)->backfillKeywordDifficulties($project);
+
+        $this->assertSame(83, $page->fresh()->keyword_difficulty);
+        $this->assertSame(1, data_get($project->fresh()->summary, 'kd_measured_page_count'));
+        $this->assertNotNull(data_get($project->fresh()->summary, 'kd_last_attempted_at'));
     }
 
     private function workspace(): array

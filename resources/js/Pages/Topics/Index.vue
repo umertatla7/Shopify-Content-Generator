@@ -318,7 +318,7 @@ onBeforeUnmount(stopProgress);
                     <h1 class="mt-1 text-2xl font-bold tracking-tight text-zinc-950">Plan the opportunity before writing the blog</h1>
                     <p class="mt-1 max-w-2xl text-sm text-zinc-500">DataForSEO measures the market, AI organizes the opportunity, and you choose the planned page to create.</p>
                 </div>
-                <button v-if="project && !showResearchForm" type="button" class="btn btn-secondary" @click="beginNewResearch"><RefreshCw class="size-4" /> Run new research</button>
+                <button v-if="project && !showResearchForm" type="button" class="btn btn-secondary" @click="beginNewResearch"><ArrowLeft class="size-4" /> Change keyword</button>
             </header>
 
             <div class="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm" :class="isTopicalOverview ? '' : 'lg:grid lg:grid-cols-[260px_1fr]'">
@@ -392,7 +392,10 @@ onBeforeUnmount(stopProgress);
                     <section v-else-if="currentStep === 1 && project" class="space-y-6">
                         <div class="flex flex-wrap items-start justify-between gap-4">
                             <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Topical overview</p><h2 class="mt-1 text-2xl font-bold text-zinc-950">{{ project.seed_keyword }}</h2><p class="mt-1 text-sm text-zinc-500">{{ project.cluster_count }} clusters · {{ project.summary?.planned_page_count || 0 }} planned pages · {{ project.candidate_keyword_count }} measured candidates</p></div>
-                            <span class="rounded-full bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800">{{ project.target_country || 'United States' }} · {{ project.target_language || 'en' }}</span>
+                            <div class="flex flex-wrap items-center gap-2">
+                                <span class="rounded-full bg-teal-50 px-3 py-1.5 text-xs font-bold text-teal-800">{{ project.target_country || 'United States' }} · {{ project.target_language || 'en' }}</span>
+                                <button type="button" class="btn btn-secondary" @click="beginNewResearch"><RefreshCw class="size-4" /> Research another keyword</button>
+                            </div>
                         </div>
 
                         <div class="grid gap-5 lg:grid-cols-[230px_minmax(0,1fr)]">
@@ -405,13 +408,20 @@ onBeforeUnmount(stopProgress);
 
                             <div class="min-w-0 overflow-hidden rounded-xl border border-zinc-200">
                                 <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-bold text-zinc-950">{{ selectedCluster?.name }}</h3><p class="mt-1 text-xs text-zinc-500">{{ selectedCluster?.description }}</p></div><span class="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-zinc-600">{{ selectedCluster?.search_intent || 'mixed intent' }}</span></div></div>
+                                <div class="hidden grid-cols-[minmax(260px,1fr)_70px_90px_110px_150px] gap-4 border-b border-zinc-200 bg-zinc-50/70 px-5 py-2.5 text-xs font-bold uppercase tracking-wide text-zinc-500 xl:grid">
+                                    <span>Page</span><span>KD</span><span>Volume</span><span>Keywords</span><span class="text-right">Action</span>
+                                </div>
                                 <div class="divide-y divide-zinc-100">
                                     <div v-for="page in selectedCluster?.pages" :key="page.id" class="p-4">
-                                        <div class="flex flex-wrap items-center gap-3">
-                                            <button type="button" class="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-teal-700" @click="expandedPageId = Number(expandedPageId) === Number(page.id) ? null : page.id"><ChevronDown v-if="Number(expandedPageId) === Number(page.id)" class="size-4" /><ChevronRight v-else class="size-4" /></button>
-                                            <div class="min-w-0 flex-1"><p class="font-bold text-zinc-950">{{ page.name }}</p><p class="mt-1 truncate text-sm text-zinc-500">{{ page.primary_keyword }}</p></div>
-                                            <div class="flex flex-wrap items-center gap-2 text-xs"><span class="rounded-full bg-zinc-100 px-2.5 py-1 font-bold text-zinc-700">KD {{ page.keyword_difficulty ?? '—' }}</span><span class="rounded-full bg-zinc-100 px-2.5 py-1 font-bold text-zinc-700">Vol {{ Number(page.search_volume || 0).toLocaleString() }}</span><span class="rounded-full px-2.5 py-1 font-bold" :class="page.recommended_content_type === 'blog' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800'">{{ page.recommended_content_type }}</span></div>
-                                            <button type="button" class="btn btn-primary" :disabled="isPreparingPage" @click="preparePage(page)">{{ page.blog_topic_id ? 'Open brief' : 'Create Blog' }} <ArrowRight class="size-4" /></button>
+                                        <div class="grid items-center gap-3 xl:grid-cols-[minmax(260px,1fr)_70px_90px_110px_150px] xl:gap-4">
+                                            <div class="flex min-w-0 items-center gap-3">
+                                                <button type="button" class="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-teal-700" @click="expandedPageId = Number(expandedPageId) === Number(page.id) ? null : page.id"><ChevronDown v-if="Number(expandedPageId) === Number(page.id)" class="size-4" /><ChevronRight v-else class="size-4" /></button>
+                                                <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><p class="font-bold text-zinc-950">{{ page.name }}</p><span class="rounded-full px-2 py-0.5 text-[11px] font-bold" :class="page.recommended_content_type === 'blog' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800'">{{ page.recommended_content_type }}</span></div><p class="mt-1 truncate text-sm text-zinc-500">{{ page.primary_keyword }}</p></div>
+                                            </div>
+                                            <div class="text-sm font-bold text-zinc-800"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">KD</span>{{ page.keyword_difficulty ?? '—' }}</div>
+                                            <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Volume</span>{{ Number(page.search_volume || 0).toLocaleString() }}</div>
+                                            <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Keywords</span>{{ 1 + (page.supporting_keywords?.length || 0) }}</div>
+                                            <button type="button" class="btn btn-primary xl:justify-self-end" :disabled="isPreparingPage" @click="preparePage(page)">{{ page.blog_topic_id ? 'Open brief' : 'Create Blog' }} <ArrowRight class="size-4" /></button>
                                         </div>
                                         <div v-if="Number(expandedPageId) === Number(page.id)" class="ml-9 mt-3 rounded-lg bg-zinc-50 p-3">
                                             <div class="flex flex-wrap gap-2"><span class="rounded-full bg-teal-100 px-2.5 py-1 text-xs font-bold text-teal-800">Primary: {{ page.primary_keyword }}</span><span v-for="keyword in page.supporting_keywords" :key="keyword" class="rounded-full bg-white px-2.5 py-1 text-xs text-zinc-600 ring-1 ring-zinc-200">{{ keyword }}</span></div>
