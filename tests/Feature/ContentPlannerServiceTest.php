@@ -29,7 +29,7 @@ class ContentPlannerServiceTest extends TestCase
     {
         [$user, $store] = $this->workspace();
         $candidates = collect(range(1, 24))->map(fn (int $index): array => [
-            'keyword' => "aftermarket wheels option {$index}",
+            'keyword' => $index === 24 ? 'aftermarket rims for sale' : "aftermarket wheels option {$index}",
             'search_volume' => 1000 - ($index * 10),
             'keyword_difficulty' => 20 + $index,
             'cpc' => 1.25,
@@ -41,6 +41,11 @@ class ContentPlannerServiceTest extends TestCase
             'foreign_intent' => [],
             'serp_item_types' => ['organic'],
             'serp_results_count' => 1000,
+        ])->push([
+            'keyword' => 'honda civic aftermarket parts',
+            'search_volume' => 5000,
+            'keyword_difficulty' => 40,
+            'main_intent' => 'transactional',
         ])->all();
 
         $this->mock(DataForSeoService::class, function ($mock) use ($candidates): void {
@@ -61,9 +66,17 @@ class ContentPlannerServiceTest extends TestCase
             'shopify_store_id' => $store->id,
             'primary_keyword' => 'aftermarket wheels option 1',
         ]);
+        $this->assertDatabaseHas('content_plan_pages', [
+            'shopify_store_id' => $store->id,
+            'primary_keyword' => 'aftermarket rims for sale',
+        ]);
+        $this->assertDatabaseMissing('content_plan_pages', [
+            'shopify_store_id' => $store->id,
+            'primary_keyword' => 'honda civic aftermarket parts',
+        ]);
     }
 
-    public function test_create_blog_prepares_serp_brief_before_outline_and_keeps_all_valid_results(): void
+    public function test_create_blog_retries_us_serp_before_preparing_the_brief_for_a_sparse_local_market(): void
     {
         [$user, $store] = $this->workspace();
         $candidates = collect(range(1, 12))->map(fn (int $index): array => [
@@ -91,7 +104,14 @@ class ContentPlannerServiceTest extends TestCase
             'search_summary' => 'Measured organic result.',
         ])->all();
         $this->mock(SearchResearchService::class, function ($mock) use ($sources): void {
-            $mock->shouldReceive('research')->once()->andReturn([
+            $mock->shouldReceive('research')->twice()->andReturn([
+                'query' => 'aftermarket wheels option 1',
+                'sources' => [$sources[0]],
+                'search_result_count' => 1,
+                'validated_source_count' => 1,
+                'target_word_count' => 1200,
+                'rule' => 'SERP evidence only.',
+            ], [
                 'query' => 'aftermarket wheels option 1',
                 'sources' => $sources,
                 'search_result_count' => 10,
@@ -105,7 +125,7 @@ class ContentPlannerServiceTest extends TestCase
         $project = $planner->research($store, [
             'seed_keyword' => 'aftermarket wheels',
             'count' => 2,
-            'target_country' => 'United States',
+            'target_country' => 'Pakistan',
             'target_language' => 'en',
         ], $user);
         /** @var ContentPlanPage $page */
@@ -113,6 +133,8 @@ class ContentPlannerServiceTest extends TestCase
         $topic = $planner->prepareBlog($page, $user);
 
         $this->assertCount(8, data_get($topic->response, 'research.sources'));
+        $this->assertSame('United States', data_get($topic->response, 'research.market_fallback'));
+        $this->assertSame(2840, data_get($topic->response, 'research.used_location_code'));
         $this->assertNotEmpty($topic->suggested_outline);
         $this->assertSame('brief_ready', $page->fresh()->status);
         $this->assertSame($topic->id, $page->fresh()->blog_topic_id);

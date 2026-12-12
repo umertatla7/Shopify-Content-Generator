@@ -51,6 +51,7 @@ class ContentPlannerService
         try {
             $candidates = collect($this->dataForSeo->keywordCandidates($seed, 120, $location, $language))
                 ->filter(fn (array $candidate): bool => $this->candidateIsUsable($candidate, $language))
+                ->filter(fn (array $candidate): bool => $this->keywordIsRelevantToSeed((string) $candidate['keyword'], $seed))
                 ->take(120)
                 ->values();
 
@@ -74,7 +75,7 @@ class ContentPlannerService
             DB::transaction(function () use ($project, $clusters, $candidates, $store, $seed): void {
                 $candidateMap = $candidates->keyBy(fn (array $candidate): string => mb_strtolower(trim($candidate['keyword'])));
                 foreach ($clusters->take(8)->values() as $clusterPosition => $clusterData) {
-                    $pages = $this->validClusterPages($clusterData, $candidateMap)->take(10);
+                    $pages = $this->validClusterPages($clusterData, $candidateMap, $seed)->take(10);
                     if ($pages->isEmpty()) {
                         continue;
                     }
@@ -162,6 +163,24 @@ class ContentPlannerService
             $location,
             $language,
         );
+
+        if (count($research['sources'] ?? []) < 5 && $location !== 2840) {
+            $usResearch = $this->searchResearch->research(
+                $page->primary_keyword,
+                $page->store?->shop_domain,
+                10,
+                2840,
+                $language,
+            );
+            if (count($usResearch['sources'] ?? []) > count($research['sources'] ?? [])) {
+                $research = [
+                    ...$usResearch,
+                    'requested_location_code' => $location,
+                    'used_location_code' => 2840,
+                    'market_fallback' => 'United States',
+                ];
+            }
+        }
 
         $sourceCount = count($research['sources'] ?? []);
         if ($sourceCount < 5) {
@@ -256,6 +275,7 @@ class ContentPlannerService
     {
         $promptCandidates = $candidates->map(fn (array $candidate): array => Arr::only($candidate, [
             'keyword',
+            'source',
             'search_volume',
             'keyword_difficulty',
             'cpc',
@@ -267,8 +287,9 @@ class ContentPlannerService
             'serp_item_types',
         ]))->values()->all();
 
-        return 'Act as a semantic SEO content planner. Use only the supplied keyword candidates; never invent search volume, KD, CPC, competition, or intent. Remove candidates that drift from the seed or the store catalog. Build '.$clusterCount.' useful topical clusters. Each cluster must contain 5-10 distinct planned content pages when the supplied data supports them. A planned page is a content target, not a final article title. Give every page one primary_keyword from the supplied candidates and 2-8 supporting_keywords from the supplied candidates that share the same search intent. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
+        return 'Act as a semantic SEO content planner. Use only the supplied keyword candidates; never invent search volume, KD, CPC, competition, or intent. Every cluster and every planned page must preserve the essential product/category anchor from the seed keyword or an explicitly approved synonym. Shared modifiers such as aftermarket, best, buy, sale, online, or used are not sufficient relevance by themselves. Reject broader-category drift such as aftermarket parts when the seed is aftermarket wheels. Build '.$clusterCount.' useful topical clusters. Each cluster must contain 5-10 distinct planned content pages when the supplied data supports them. A planned page is a content target, not a final article title. Give every page one primary_keyword from the supplied candidates and 2-8 supporting_keywords from the supplied candidates that share the same search intent. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
             'seed_keyword' => $seed,
+            'required_topic_anchors' => $this->seedAnchors($seed),
             'store_catalog' => $catalog,
             'keyword_candidates' => $promptCandidates,
         ]);
@@ -292,12 +313,12 @@ class ContentPlannerService
         ]);
     }
 
-    private function validClusterPages(array $cluster, Collection $candidateMap): Collection
+    private function validClusterPages(array $cluster, Collection $candidateMap, string $seed): Collection
     {
-        return collect($cluster['pages'] ?? [])->map(function (array $page) use ($candidateMap): ?array {
+        return collect($cluster['pages'] ?? [])->map(function (array $page) use ($candidateMap, $seed): ?array {
             $primary = mb_strtolower(trim((string) ($page['primary_keyword'] ?? '')));
             $metric = $candidateMap->get($primary);
-            if (! $metric) {
+            if (! $metric || ! $this->keywordIsRelevantToSeed((string) $metric['keyword'], $seed)) {
                 return null;
             }
 
@@ -373,6 +394,47 @@ class ContentPlannerService
             && (int) ($candidate['search_volume'] ?? 0) > 0
             && ! data_get($candidate, 'is_another_language', false)
             && mb_strlen((string) $candidate['keyword']) <= 255;
+    }
+
+    private function keywordIsRelevantToSeed(string $keyword, string $seed): bool
+    {
+        $keywordTokens = $this->normalizedTokens($keyword);
+        $anchors = $this->seedAnchors($seed);
+        if ($keywordTokens === [] || $anchors === []) {
+            return false;
+        }
+
+        return collect($anchors)->every(fn (array $group): bool => count(array_intersect($group, $keywordTokens)) > 0);
+    }
+
+    private function seedAnchors(string $seed): array
+    {
+        $modifiers = ['aftermarket', 'best', 'buy', 'buying', 'sale', 'online', 'cheap', 'used', 'new', 'near', 'me', 'for', 'in', 'usa', 'us', 'uk', 'guide'];
+        $tokens = array_values(array_filter($this->normalizedTokens($seed), fn (string $token): bool => ! in_array($token, $modifiers, true)));
+        $synonyms = [
+            'wheel' => ['wheel', 'wheels', 'rim', 'rims'],
+            'rim' => ['wheel', 'wheels', 'rim', 'rims'],
+            'tire' => ['tire', 'tires', 'tyre', 'tyres'],
+            'tyre' => ['tire', 'tires', 'tyre', 'tyres'],
+            'snowboard' => ['snowboard', 'snowboards'],
+            'jewelry' => ['jewelry', 'jewellery'],
+            'jewellery' => ['jewelry', 'jewellery'],
+            'sneaker' => ['sneaker', 'sneakers', 'shoe', 'shoes', 'trainer', 'trainers'],
+        ];
+
+        return collect($tokens)->map(function (string $token) use ($synonyms): array {
+            $stem = rtrim($token, 's');
+            return array_values(array_unique($synonyms[$stem] ?? [$token, $stem, $stem.'s']));
+        })->filter()->values()->all();
+    }
+
+    private function normalizedTokens(string $value): array
+    {
+        return array_values(array_filter(explode(' ', Str::of($value)
+            ->lower()
+            ->replaceMatches('/[^a-z0-9\s]/', ' ')
+            ->squish()
+            ->toString())));
     }
 
     private function catalogContext(ShopifyStore $store): array

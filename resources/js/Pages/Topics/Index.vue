@@ -81,7 +81,7 @@ const form = useForm({
     store_id: selectedStoreId.value,
     seed_keyword: '',
     count: initialTopicCount.value >= 2 ? initialTopicCount.value : 0,
-    target_country: props.stores?.[0]?.country ?? '',
+    target_country: 'United States',
     target_language: props.stores?.[0]?.primary_locale || props.stores?.[0]?.default_language || 'en',
     timezone: props.stores?.[0]?.timezone ?? '',
 });
@@ -89,6 +89,7 @@ const form = useForm({
 const selectedStore = computed(() => props.stores?.find((store) => String(store.id) === String(form.store_id)));
 const selectedTopic = computed(() => preparedTopic.value ?? activeTopics.value.find((topic) => Number(topic.id) === Number(selectedTopicId.value)) ?? null);
 const project = computed(() => props.researchProject ?? null);
+const isTopicalOverview = computed(() => currentStep.value === 1 && Boolean(project.value) && !showResearchForm.value && !isResearching.value);
 const selectedCluster = computed(() => project.value?.clusters?.find((cluster) => Number(cluster.id) === Number(selectedClusterId.value)) ?? project.value?.clusters?.[0] ?? null);
 const sources = computed(() => selectedTopic.value?.response?.research?.sources ?? []);
 const generationCreditCost = computed(() => Number(form.count || 0) * Number(props.topicCreditCost || 0));
@@ -178,8 +179,9 @@ const generate = async () => {
 };
 
 const beginNewResearch = () => {
-    form.seed_keyword = '';
+    form.seed_keyword = project.value?.seed_keyword || '';
     form.count = initialTopicCount.value;
+    form.target_country = 'United States';
     form.clearErrors();
     articleResult.value = null;
     preparedTopic.value = null;
@@ -309,18 +311,18 @@ onBeforeUnmount(stopProgress);
     <AppLayout>
         <template #title>AI Blog Generation</template>
 
-        <div class="mx-auto max-w-6xl space-y-5">
+        <div class="mx-auto space-y-5" :class="isTopicalOverview ? 'max-w-[1500px]' : 'max-w-6xl'">
             <header class="flex flex-wrap items-end justify-between gap-4">
                 <div>
                     <p class="text-xs font-bold uppercase tracking-[0.2em] text-teal-700">Research → clusters → SERP → topic → outline → article</p>
                     <h1 class="mt-1 text-2xl font-bold tracking-tight text-zinc-950">Plan the opportunity before writing the blog</h1>
                     <p class="mt-1 max-w-2xl text-sm text-zinc-500">DataForSEO measures the market, AI organizes the opportunity, and you choose the planned page to create.</p>
                 </div>
-                <button v-if="currentStep > 1" type="button" class="btn btn-secondary" @click="beginNewResearch"><RefreshCw class="size-4" /> Research another keyword</button>
+                <button v-if="project && !showResearchForm" type="button" class="btn btn-secondary" @click="beginNewResearch"><RefreshCw class="size-4" /> Run new research</button>
             </header>
 
-            <div class="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm lg:grid lg:grid-cols-[260px_1fr]">
-                <aside class="border-b border-zinc-200 bg-gradient-to-b from-zinc-50 to-white p-5 lg:min-h-[690px] lg:border-b-0 lg:border-r">
+            <div class="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm" :class="isTopicalOverview ? '' : 'lg:grid lg:grid-cols-[260px_1fr]'">
+                <aside v-if="!isTopicalOverview" class="border-b border-zinc-200 bg-gradient-to-b from-zinc-50 to-white p-5 lg:min-h-[690px] lg:border-b-0 lg:border-r">
                     <div class="mb-6 flex items-center gap-3">
                         <div class="flex size-10 items-center justify-center rounded-xl bg-teal-700 text-white shadow-sm"><Sparkles class="size-5" /></div>
                         <div><p class="text-xs font-bold uppercase tracking-wider text-teal-700">Blog studio</p><p class="font-black text-zinc-950">Step {{ currentStep }} of 4</p></div>
@@ -350,6 +352,18 @@ onBeforeUnmount(stopProgress);
                                 <div class="mt-3 flex flex-col gap-3 sm:flex-row">
                                     <input v-model="form.seed_keyword" class="!h-14 flex-1 !rounded-xl !border-white/20 !bg-white !px-5 !text-base !font-semibold !text-zinc-950 shadow-lg" placeholder="e.g. used snowboards" autofocus />
                                     <button class="inline-flex h-14 items-center justify-center gap-2 rounded-xl bg-[#ffcf5c] px-6 font-black text-[#173b39] shadow-lg transition hover:bg-[#ffdc83] disabled:cursor-not-allowed disabled:opacity-50" :disabled="!canResearch"><Sparkles class="size-5" /> Research keyword</button>
+                                </div>
+                                <div class="mt-4 flex flex-wrap items-center gap-3 rounded-xl border border-white/15 bg-black/10 px-4 py-3">
+                                    <label for="research-market" class="text-xs font-bold uppercase tracking-wider text-emerald-100">Research market</label>
+                                    <select id="research-market" v-model="form.target_country" class="!h-10 min-w-48 !rounded-lg !border-white/20 !bg-white !px-3 !text-sm !font-bold !text-zinc-900">
+                                        <option>United States</option>
+                                        <option>United Kingdom</option>
+                                        <option>Canada</option>
+                                        <option>Australia</option>
+                                        <option>Pakistan</option>
+                                        <option>India</option>
+                                    </select>
+                                    <span class="text-xs text-emerald-50/80">United States is recommended for the broadest English-language keyword and SERP coverage.</span>
                                 </div>
                                 <div v-if="visibleKeywordSuggestions.length" class="mt-4 flex flex-wrap items-center gap-2">
                                     <span class="text-xs font-semibold text-emerald-100">Suggested for your store</span>

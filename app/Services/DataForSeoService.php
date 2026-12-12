@@ -60,12 +60,15 @@ class DataForSeoService
         ];
 
         return collect($payloads)
-            ->flatMap(function (array $payload): array {
+            ->flatMap(function (array $payload, int $sourceIndex): array {
                 $result = Arr::get($payload, 'tasks.0.result.0', []);
                 $items = Arr::get($result, 'items', []);
                 $seed = Arr::get($result, 'seed_keyword_data');
+                $source = $sourceIndex === 0 ? 'keyword_suggestion' : 'keyword_idea';
 
-                return is_array($seed) ? [$seed, ...$items] : $items;
+                return collect(is_array($seed) ? [$seed, ...$items] : $items)
+                    ->map(fn (array $item): array => [...$item, '_candidate_source' => $source])
+                    ->all();
             })
             ->map(fn (array $item): array => $this->normalizeKeywordItem($item))
             ->filter(fn (array $item): bool => filled($item['keyword']))
@@ -160,6 +163,7 @@ class DataForSeoService
 
         return [
             'keyword' => trim($keyword),
+            'source' => $item['_candidate_source'] ?? null,
             'search_volume' => Arr::get($keywordInfo, 'search_volume'),
             'keyword_difficulty' => Arr::get($properties, 'keyword_difficulty'),
             'cpc' => Arr::get($keywordInfo, 'cpc'),
