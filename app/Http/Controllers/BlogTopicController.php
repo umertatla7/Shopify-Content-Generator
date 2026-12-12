@@ -10,7 +10,6 @@ use App\Models\ContentResearchProject;
 use App\Models\ShopifyCollection;
 use App\Models\ShopifyStore;
 use App\Services\BlogGenerationService;
-use App\Services\BlogTopicService;
 use App\Services\ContentPlannerService;
 use App\Services\CreditService;
 use App\Services\PlanLimitService;
@@ -75,6 +74,12 @@ class BlogTopicController extends Controller
             $latestResearchProject->load(['clusters.pages.blogTopic']);
         }
 
+        $resumeTopic = $latestResearchProject?->pages()
+            ->whereNotNull('blog_topic_id')
+            ->with(['blogTopic.store:id,name', 'blogTopic.blogs:id,blog_topic_id,title,status'])
+            ->latest('serp_analyzed_at')
+            ->first()?->blogTopic;
+
         $researchProject = $latestResearchProject?->toArray();
         if ($latestResearchProject && $researchProject) {
             $researchProject['clusters'] = $latestResearchProject->clusters->map(function ($cluster) use ($request, $shopifyContext): array {
@@ -109,6 +114,7 @@ class BlogTopicController extends Controller
                 ->get(['id', 'shopify_store_id', 'shopify_collection_id', 'title', 'handle', 'product_count']),
             'latestGeneration' => $latestGeneration,
             'activeTopics' => $activeTopics,
+            'resumeTopic' => $resumeTopic,
             'researchProject' => $researchProject,
         ]);
     }

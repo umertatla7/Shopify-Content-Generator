@@ -71,16 +71,17 @@ class ContentPlannerServiceTest extends TestCase
 
         $this->assertSame('completed', $project->status);
         $this->assertSame(4, $project->clusters()->count());
-        $this->assertSame(24, $project->pages()->count());
+        $this->assertGreaterThanOrEqual(16, $project->pages()->count());
         $this->assertDatabaseHas('content_plan_pages', [
             'shopify_store_id' => $store->id,
             'primary_keyword' => 'aftermarket wheels option 1',
         ]);
-        $this->assertDatabaseHas('content_plan_pages', [
-            'shopify_store_id' => $store->id,
-            'primary_keyword' => 'aftermarket rims for sale',
-            'keyword_difficulty' => 67,
-        ]);
+        $savedPages = $project->pages()->get();
+        $this->assertTrue($savedPages->contains(fn (ContentPlanPage $page): bool => $page->primary_keyword === 'aftermarket rims for sale'
+            || in_array('aftermarket rims for sale', $page->supporting_keywords ?? [], true)));
+        $this->assertTrue($savedPages->contains(fn (ContentPlanPage $page): bool => $page->keyword_difficulty === 67
+            || collect(data_get($page->metrics, 'supporting_keyword_metrics', []))->contains(fn (array $metric): bool => ($metric['keyword'] ?? null) === 'aftermarket rims for sale'
+                && ($metric['keyword_difficulty'] ?? null) === 67)));
         $this->assertDatabaseMissing('content_plan_pages', [
             'shopify_store_id' => $store->id,
             'primary_keyword' => 'honda civic aftermarket parts',
@@ -236,6 +237,60 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertSame(['repairing aftermarket wheels'], $pages[0]['supporting_keywords']);
         $this->assertSame([], $pages[1]['supporting_keywords']);
         $this->assertSame(17, data_get($pages[0], 'supporting_keyword_metrics.0.keyword_difficulty'));
+    }
+
+    public function test_close_page_variants_are_consolidated_into_one_keyword_group(): void
+    {
+        $planner = app(ContentPlannerService::class);
+        $method = new \ReflectionMethod($planner, 'consolidateSimilarPages');
+        $candidates = collect([
+            ['keyword' => 'aftermarket wheels', 'search_volume' => 22000, 'main_intent' => 'transactional'],
+            ['keyword' => 'wheels aftermarket', 'search_volume' => 18100, 'main_intent' => 'transactional'],
+            ['keyword' => 'cheap aftermarket wheels', 'search_volume' => 590, 'main_intent' => 'transactional'],
+            ['keyword' => 'aftermarket truck wheels', 'search_volume' => 5400, 'main_intent' => 'transactional'],
+        ])->keyBy(fn (array $candidate): string => $candidate['keyword']);
+
+        $pages = $method->invoke($planner, [
+            ['name' => 'Aftermarket wheels', 'primary_keyword' => 'aftermarket wheels', 'supporting_keywords' => [], 'search_intent' => 'transactional', 'recommended_content_type' => 'collection'],
+            ['name' => 'Wheels aftermarket', 'primary_keyword' => 'wheels aftermarket', 'supporting_keywords' => [], 'search_intent' => 'transactional', 'recommended_content_type' => 'collection'],
+            ['name' => 'Cheap aftermarket wheels', 'primary_keyword' => 'cheap aftermarket wheels', 'supporting_keywords' => [], 'search_intent' => 'transactional', 'recommended_content_type' => 'collection'],
+            ['name' => 'Aftermarket truck wheels', 'primary_keyword' => 'aftermarket truck wheels', 'supporting_keywords' => [], 'search_intent' => 'transactional', 'recommended_content_type' => 'collection'],
+        ], $candidates, 'aftermarket wheels');
+
+        $this->assertCount(2, $pages);
+        $this->assertSame('aftermarket wheels', $pages[0]['primary_keyword']);
+        $this->assertEqualsCanonicalizing(['wheels aftermarket', 'cheap aftermarket wheels'], $pages[0]['supporting_keywords']);
+        $this->assertSame('aftermarket truck wheels', $pages[1]['primary_keyword']);
+    }
+
+    public function test_brief_is_normalized_as_a_blog_with_short_exact_serp_counts(): void
+    {
+        $planner = app(ContentPlannerService::class);
+        $method = new \ReflectionMethod($planner, 'normalizeBrief');
+        $page = new ContentPlanPage([
+            'name' => 'Aftermarket wheels',
+            'primary_keyword' => 'aftermarket wheels',
+            'search_intent' => 'transactional',
+            'recommended_content_type' => 'collection',
+        ]);
+        $research = ['sources' => array_fill(0, 4, ['title' => 'Ranking page'])];
+
+        $brief = $method->invoke($planner, $page, $research, [
+            'title' => 'Aftermarket wheels',
+            'meta_title' => 'Aftermarket wheels',
+            'slug' => 'aftermarket-wheels',
+            'intent_explanation' => 'Collection pages dominate because searchers want to browse products, compare fitment options, review pricing, and shop available wheels immediately.',
+            'serp_mix' => ['results_analyzed' => 10, 'blogs' => 1, 'collections' => 7, 'products' => 2],
+        ]);
+
+        $this->assertNotSame('Aftermarket wheels', $brief['title']);
+        $this->assertNotSame('Aftermarket wheels', $brief['meta_title']);
+        $this->assertNotSame('aftermarket-wheels', $brief['slug']);
+        $this->assertSame(4, $brief['serp_mix']['results_analyzed']);
+        $this->assertSame(1, $brief['serp_mix']['blogs']);
+        $this->assertSame(3, $brief['serp_mix']['collections']);
+        $this->assertSame(0, $brief['serp_mix']['products']);
+        $this->assertLessThanOrEqual(18, str_word_count($brief['intent_explanation']));
     }
 
     private function workspace(): array

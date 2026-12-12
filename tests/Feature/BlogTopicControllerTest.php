@@ -7,6 +7,9 @@ use App\Models\AccountUser;
 use App\Models\AIGeneration;
 use App\Models\Blog;
 use App\Models\BlogTopic;
+use App\Models\ContentKeywordCluster;
+use App\Models\ContentPlanPage;
+use App\Models\ContentResearchProject;
 use App\Models\Product;
 use App\Models\Role;
 use App\Models\ShopifyStore;
@@ -108,6 +111,81 @@ class BlogTopicControllerTest extends TestCase
                 && str_contains($url, 'shop=acme.myshopify.com')
                 && str_contains($url, 'host=')
                 && str_contains($url, 'embedded=1')));
+    }
+
+    public function test_topics_page_resumes_the_latest_prepared_blog_brief(): void
+    {
+        $user = User::factory()->create();
+        $account = Account::query()->create([
+            'owner_id' => $user->id,
+            'name' => 'Acme',
+            'slug' => 'acme-resume',
+            'plan_key' => 'free',
+            'settings' => ['onboarding_v2' => ['completed_at' => now()->toIso8601String()]],
+        ]);
+        $role = Role::query()->create(['name' => 'customer_admin', 'label' => 'Customer Admin']);
+        AccountUser::query()->create([
+            'account_id' => $account->id,
+            'user_id' => $user->id,
+            'role_id' => $role->id,
+            'status' => 'active',
+            'accepted_at' => now(),
+            'permissions' => ['topics.manage'],
+        ]);
+        $user->forceFill(['current_account_id' => $account->id])->save();
+        $store = ShopifyStore::query()->create([
+            'account_id' => $account->id,
+            'connected_by' => $user->id,
+            'name' => 'Acme Store',
+            'shop_domain' => 'resume.myshopify.com',
+            'shop_url' => 'https://resume.myshopify.com',
+            'status' => 'connected',
+        ]);
+        Product::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'shopify_product_id' => 'gid://shopify/Product/resume',
+            'title' => 'Aftermarket wheel',
+            'status' => 'active',
+        ]);
+        $project = ContentResearchProject::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'created_by' => $user->id,
+            'seed_keyword' => 'aftermarket wheels',
+            'status' => 'completed',
+            'completed_at' => now(),
+        ]);
+        $cluster = ContentKeywordCluster::query()->create([
+            'account_id' => $account->id,
+            'content_research_project_id' => $project->id,
+            'name' => 'Wheel buying guides',
+        ]);
+        $topic = BlogTopic::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'title' => 'How to choose aftermarket wheels',
+            'primary_keyword' => 'aftermarket wheels',
+            'status' => 'generated',
+        ]);
+        ContentPlanPage::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $store->id,
+            'content_research_project_id' => $project->id,
+            'content_keyword_cluster_id' => $cluster->id,
+            'blog_topic_id' => $topic->id,
+            'name' => 'Aftermarket wheels guide',
+            'primary_keyword' => 'aftermarket wheels',
+            'status' => 'brief_ready',
+            'serp_analyzed_at' => now(),
+        ]);
+
+        $response = $this->actingAs($user)->get('/topics');
+
+        $response->assertOk()->assertInertia(fn (Assert $page) => $page
+            ->component('Topics/Index')
+            ->where('resumeTopic.id', $topic->id)
+            ->where('resumeTopic.title', 'How to choose aftermarket wheels'));
     }
 
     public function test_generate_blog_creates_draft_immediately_for_an_approved_topic_flow(): void

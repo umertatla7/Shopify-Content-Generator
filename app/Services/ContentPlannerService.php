@@ -122,6 +122,10 @@ class ContentPlannerService
 
             DB::transaction(function () use ($project, $clusters, $candidates, $store, $seed): void {
                 $candidateMap = $candidates->keyBy(fn (array $candidate): string => mb_strtolower(trim($candidate['keyword'])));
+                $clusters = $clusters->map(fn (array $cluster): array => [
+                    ...$cluster,
+                    'pages' => $this->consolidateSimilarPages($cluster['pages'] ?? [], $candidateMap, $seed),
+                ]);
                 $proposedPrimaryKeywords = $clusters
                     ->flatMap(fn (array $cluster): array => collect($cluster['pages'] ?? [])->pluck('primary_keyword')->all())
                     ->map(fn ($keyword): string => mb_strtolower(trim((string) $keyword)))
@@ -276,6 +280,7 @@ class ContentPlannerService
                     'blog_intent' => $brief['blog_intent'],
                     'recommended_content_type' => $brief['recommended_content_type'],
                     'intent_explanation' => $brief['intent_explanation'],
+                    'serp_mix' => $brief['serp_mix'],
                     'title_options' => $brief['title_options'],
                     'internal_link_suggestions' => $brief['internal_link_suggestions'],
                     'research' => $research,
@@ -328,7 +333,7 @@ class ContentPlannerService
             'serp_item_types',
         ]))->values()->all();
 
-        return 'Act as a semantic SEO content planner. Use only the supplied measured keyword candidates; never invent keywords, volume, KD, CPC, competition, or intent. First reject semantic ambiguity and wrong meanings, such as steering wheels, wheel alignment, and generic automotive parts when the seed is aftermarket wheels. Preserve the essential product/category meaning from the seed. Prefer keyword_suggestion candidates and natural, higher-volume phrases as page primaries. Treat narrow keyword_idea phrases as supporting keywords unless they have enough distinct demand and intent for their own page. Consolidate close variants and synonyms into one page instead of creating duplicate pages. Every supplied keyword may appear at most once in the entire response: either once as a primary_keyword or once as a supporting keyword, never both and never under multiple pages. Supporting keywords must be near-synonyms or direct subqueries of their primary, with the same meaning and intent; general cluster-level relevance is not enough. Build '.$clusterCount.' useful topical clusters with distinct search needs. Use 3-8 planned pages per cluster when the evidence supports them. A page name should be a natural content target derived from its primary keyword, not an invented angle. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
+        return 'Act as a semantic SEO content planner. Use only the supplied measured keyword candidates; never invent keywords, volume, KD, CPC, competition, or intent. First reject semantic ambiguity and wrong meanings, such as steering wheels, wheel alignment, and generic automotive parts when the seed is aftermarket wheels. Preserve the essential product/category meaning from the seed. Prefer keyword_suggestion candidates and natural, higher-volume phrases as page primaries. Treat narrow keyword_idea phrases as supporting keywords unless they have enough distinct demand and intent for their own page. Consolidate close variants, reordered phrases, synonyms, and price modifiers into one page instead of creating duplicate pages. Aim for 3-8 measured keywords per planned page whenever enough genuinely related candidates exist. Every supplied keyword may appear at most once in the entire response: either once as a primary_keyword or once as a supporting keyword, never both and never under multiple pages. Supporting keywords must be near-synonyms or direct subqueries of their primary, with the same meaning and intent; general cluster-level relevance is not enough. Build '.$clusterCount.' useful topical clusters with distinct search needs. Use 3-8 planned pages per cluster when the evidence supports them. Every planned page will create a blog article, even when the SERP favors a collection or product; therefore page names must describe a useful editorial blog angle rather than copy a category title. Return valid JSON only: {"clusters":[{"name":"","description":"","search_intent":"informational|commercial|transactional|navigational","relevance_score":85,"pages":[{"name":"","primary_keyword":"","supporting_keywords":[],"search_intent":"","recommended_content_type":"blog|collection|product","store_relevance_score":85}]}]}. '.json_encode([
             'seed_keyword' => $seed,
             'required_topic_anchors' => $this->seedAnchors($seed),
             'store_catalog' => $catalog,
@@ -338,7 +343,7 @@ class ContentPlannerService
 
     private function briefPrompt(ContentPlanPage $page, array $research): string
     {
-        return 'Analyze the complete supplied organic first-page SERP before setting the blog topic. Classify the dominant intent and recommended asset type from the ranking-page mix. If collection or product pages dominate, report that honestly; do not force blog intent. Then create an editable SEO brief grounded only in the selected planned page, its keyword set, the SERP evidence, and the store catalog. Return JSON only: {"title":"","title_options":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving","recommended_content_type":"blog|collection|product","intent_explanation":"","meta_title":"","meta_description":"","slug":"","estimated_article_size":"1200-1600 words","suggested_outline":[{"heading":"","word_count":180,"bullet_points":[]}],"related_products":[],"related_collections":[],"internal_link_suggestions":[]}. '.json_encode([
+        return 'Analyze the complete supplied organic first-page SERP before setting the blog topic. Classify the dominant intent and recommended ranking asset from the ranking-page mix. Count the observed blog/editorial, collection/category, product, and other organic results. Keep the explanation to one plain sentence of no more than 18 words. This workflow always creates a supporting blog article: title, title options, slug, meta title, meta description, and outline must all be editorial and blog-specific, even when collection or product pages dominate. Never reuse the exact category-style primary keyword as the article title. Ground the brief only in the selected planned page, its keyword set, the SERP evidence, and the store catalog. Return JSON only: {"title":"","title_options":[],"search_intent":"","blog_intent":"Informational|Buying guide|Comparison|Collection support|Product support|Problem solving","recommended_content_type":"blog|collection|product","intent_explanation":"","serp_mix":{"results_analyzed":10,"blogs":0,"collections":0,"products":0,"other":0},"meta_title":"","meta_description":"","slug":"","estimated_article_size":"1200-1600 words","suggested_outline":[{"heading":"","word_count":180,"bullet_points":[]}],"related_products":[],"related_collections":[],"internal_link_suggestions":[]}. '.json_encode([
             'planned_page' => [
                 'name' => $page->name,
                 'primary_keyword' => $page->primary_keyword,
@@ -361,8 +366,7 @@ class ContentPlannerService
         Collection $proposedPrimaryKeywords,
         array &$claimedPrimaryKeywords,
         array &$claimedSupportingKeywords,
-    ): Collection
-    {
+    ): Collection {
         return collect($cluster['pages'] ?? [])->map(function (array $page) use (
             $candidateMap,
             $seed,
@@ -398,6 +402,24 @@ class ContentPlannerService
                 ->unique(fn (array $support): string => mb_strtolower($support['keyword']))
                 ->take(8)
                 ->values();
+            if ($supportingMetrics->count() < 3) {
+                $supportingMetrics = $supportingMetrics->concat(
+                    $candidateMap->values()
+                        ->filter(function (array $support) use ($primary, $metric, $seed, $proposedPrimaryKeywords, &$claimedSupportingKeywords, $supportingMetrics): bool {
+                            $normalized = mb_strtolower(trim((string) ($support['keyword'] ?? '')));
+
+                            return $normalized !== ''
+                                && $normalized !== $primary
+                                && ! $proposedPrimaryKeywords->has($normalized)
+                                && ! isset($claimedSupportingKeywords[$normalized])
+                                && ! $supportingMetrics->contains(fn (array $existing): bool => mb_strtolower((string) $existing['keyword']) === $normalized)
+                                && $this->keywordIsRelevantToSeed((string) $support['keyword'], $seed)
+                                && $this->keywordsBelongOnSamePage($metric, $support, $seed);
+                        })
+                        ->sortByDesc(fn (array $support): int => (int) ($support['search_volume'] ?? 0))
+                        ->take(3 - $supportingMetrics->count())
+                )->take(8)->values();
+            }
             foreach ($supportingMetrics as $support) {
                 $claimedSupportingKeywords[mb_strtolower(trim((string) $support['keyword']))] = true;
             }
@@ -415,6 +437,50 @@ class ContentPlannerService
                 ]))->all(),
             ];
         })->filter()->unique(fn (array $page): string => mb_strtolower($page['metric']['keyword']))->values();
+    }
+
+    private function consolidateSimilarPages(array $pages, Collection $candidateMap, string $seed): array
+    {
+        return collect($pages)->reduce(function (Collection $consolidated, array $page) use ($candidateMap, $seed): Collection {
+            $primary = mb_strtolower(trim((string) ($page['primary_keyword'] ?? '')));
+            $metric = $candidateMap->get($primary);
+            if (! $metric) {
+                return $consolidated;
+            }
+
+            $signature = implode('|', $this->semanticTokens((string) $metric['keyword'], $seed));
+            $intent = mb_strtolower((string) ($page['search_intent'] ?? $metric['main_intent'] ?? ''));
+            $type = $this->contentType($page['recommended_content_type'] ?? null, $intent);
+            $key = $intent.'|'.$type.'|'.$signature;
+            $existingIndex = $consolidated->search(fn (array $existing): bool => $existing['_consolidation_key'] === $key);
+
+            if ($existingIndex === false) {
+                return $consolidated->push([
+                    ...$page,
+                    '_consolidation_key' => $key,
+                    'supporting_keywords' => array_values(array_unique($page['supporting_keywords'] ?? [])),
+                ]);
+            }
+
+            $existing = $consolidated->get($existingIndex);
+            $existingMetric = $candidateMap->get(mb_strtolower(trim((string) $existing['primary_keyword'])));
+            $incomingWins = (int) ($metric['search_volume'] ?? 0) > (int) ($existingMetric['search_volume'] ?? 0);
+            $primaryKeyword = $incomingWins ? $metric['keyword'] : $existingMetric['keyword'];
+            $mergedSupport = collect([
+                ...($existing['supporting_keywords'] ?? []),
+                ...($page['supporting_keywords'] ?? []),
+                $incomingWins ? $existingMetric['keyword'] : $metric['keyword'],
+            ])->filter()->unique(fn ($keyword): string => mb_strtolower(trim((string) $keyword)))->values()->all();
+
+            $consolidated->put($existingIndex, [
+                ...($incomingWins ? $page : $existing),
+                '_consolidation_key' => $key,
+                'primary_keyword' => $primaryKeyword,
+                'supporting_keywords' => $mergedSupport,
+            ]);
+
+            return $consolidated;
+        }, collect())->map(fn (array $page): array => Arr::except($page, ['_consolidation_key']))->values()->all();
     }
 
     private function fallbackClusters(string $seed, int $clusterCount, Collection $candidates): Collection
@@ -440,7 +506,15 @@ class ContentPlannerService
 
     private function normalizeBrief(ContentPlanPage $page, array $research, array $brief): array
     {
-        $title = trim((string) ($brief['title'] ?? $page->name));
+        $title = $this->editorialBlogTitle(trim((string) ($brief['title'] ?? $page->name)), $page->primary_keyword);
+        $metaTitle = trim((string) ($brief['meta_title'] ?? $title));
+        if (implode(' ', $this->normalizedTokens($metaTitle)) === implode(' ', $this->normalizedTokens($page->primary_keyword))) {
+            $metaTitle = $title;
+        }
+        $slug = Str::slug((string) ($brief['slug'] ?? $title));
+        if ($slug === Str::slug($page->primary_keyword)) {
+            $slug = Str::slug($title);
+        }
         $outline = collect($brief['suggested_outline'] ?? [])->map(fn ($section): array => [
             'heading' => trim((string) ($section['heading'] ?? '')),
             'word_count' => max(80, min(500, (int) ($section['word_count'] ?? 180))),
@@ -456,20 +530,49 @@ class ContentPlannerService
 
         return [
             'title' => $title,
-            'title_options' => collect($brief['title_options'] ?? [$title])->prepend($title)->filter()->unique()->take(3)->values()->all(),
+            'title_options' => collect($brief['title_options'] ?? [$title])
+                ->prepend($title)
+                ->map(fn ($option): string => $this->editorialBlogTitle(trim((string) $option), $page->primary_keyword))
+                ->filter()->unique()->take(3)->values()->all(),
             'search_intent' => $brief['search_intent'] ?? $page->search_intent ?? 'informational',
             'blog_intent' => $brief['blog_intent'] ?? 'Informational',
             'recommended_content_type' => $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent),
-            'intent_explanation' => $brief['intent_explanation'] ?? 'Based on the organic pages ranking for the selected primary keyword.',
-            'meta_title' => Str::limit((string) ($brief['meta_title'] ?? $title), 70, ''),
+            'intent_explanation' => Str::of((string) ($brief['intent_explanation'] ?? 'The first page shows which content format best matches this search.'))->words(18, '')->toString(),
+            'serp_mix' => $this->normalizeSerpMix($brief['serp_mix'] ?? [], count($research['sources'] ?? [])),
+            'meta_title' => Str::limit($metaTitle, 70, ''),
             'meta_description' => Str::limit((string) ($brief['meta_description'] ?? "Learn about {$page->primary_keyword}, compare the important options, and make a confident decision."), 160, ''),
-            'slug' => Str::slug((string) ($brief['slug'] ?? $title)),
+            'slug' => $slug,
             'estimated_article_size' => $brief['estimated_article_size'] ?? (($research['target_word_count'] ?? null) ? $research['target_word_count'].' words' : '1,200-1,600 words'),
             'suggested_outline' => $outline->all(),
             'related_products' => collect($brief['related_products'] ?? [])->take(12)->values()->all(),
             'related_collections' => collect($brief['related_collections'] ?? [])->take(10)->values()->all(),
             'internal_link_suggestions' => collect($brief['internal_link_suggestions'] ?? [])->take(12)->values()->all(),
         ];
+    }
+
+    private function editorialBlogTitle(string $title, string $primaryKeyword): string
+    {
+        $normalizedTitle = implode(' ', $this->normalizedTokens($title));
+        $normalizedKeyword = implode(' ', $this->normalizedTokens($primaryKeyword));
+        if ($normalizedTitle === '' || $normalizedTitle === $normalizedKeyword) {
+            return 'How to Choose '.Str::headline($primaryKeyword).': A Practical Buying Guide';
+        }
+
+        return $title;
+    }
+
+    private function normalizeSerpMix(array $mix, int $availableResults): array
+    {
+        $analyzed = min(10, max(0, $availableResults));
+        $remaining = $analyzed;
+        $normalized = [];
+        foreach (['blogs', 'collections', 'products'] as $key) {
+            $normalized[$key] = min($remaining, max(0, (int) ($mix[$key] ?? 0)));
+            $remaining -= $normalized[$key];
+        }
+        $normalized['other'] = $remaining;
+
+        return ['results_analyzed' => $analyzed, ...$normalized];
     }
 
     private function candidateIsUsable(array $candidate, string $language): bool
@@ -678,6 +781,7 @@ class ContentPlannerService
 
         return collect($tokens)->map(function (string $token) use ($synonyms): array {
             $stem = rtrim($token, 's');
+
             return array_values(array_unique($synonyms[$stem] ?? [$token, $stem, $stem.'s']));
         })->filter()->values()->all();
     }

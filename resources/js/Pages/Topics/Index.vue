@@ -14,6 +14,7 @@ const props = defineProps({
     activeTopics: Array,
     keywordSuggestions: Array,
     researchProject: Object,
+    resumeTopic: Object,
 });
 
 const selectedStoreId = computed(() => props.stores?.[0]?.id ?? '');
@@ -21,12 +22,18 @@ const remainingAllowance = computed(() => props.topicPlan?.remaining);
 const initialTopicCount = computed(() => remainingAllowance.value == null ? 4 : Math.min(4, Math.max(0, Number(remainingAllowance.value))));
 const activeTopics = computed(() => props.activeTopics ?? []);
 const preparedTopic = ref(null);
-const currentStep = ref(props.researchProject ? 1 : (activeTopics.value.length ? 3 : 1));
+const savedWorkflowStep = () => {
+    if (typeof window === 'undefined' || !props.researchProject?.id) return props.resumeTopic ? 3 : 1;
+    const saved = Number(window.localStorage.getItem(`blog-studio-step-${props.researchProject.id}`));
+    if (props.resumeTopic && [1, 3].includes(saved)) return saved;
+    return props.resumeTopic ? 3 : 1;
+};
+const currentStep = ref(savedWorkflowStep());
 const showResearchForm = ref(!props.researchProject);
 const selectedClusterId = ref(props.researchProject?.clusters?.[0]?.id ?? null);
 const expandedPageId = ref(null);
 const suggestionOffset = ref(0);
-const selectedTopicId = ref(activeTopics.value[0]?.id ?? null);
+const selectedTopicId = ref(props.resumeTopic?.id ?? activeTopics.value[0]?.id ?? null);
 const selectedSourceUrls = ref([]);
 const outlineTitle = ref('');
 const outlineSections = ref([]);
@@ -87,7 +94,11 @@ const form = useForm({
 });
 
 const selectedStore = computed(() => props.stores?.find((store) => String(store.id) === String(form.store_id)));
-const selectedTopic = computed(() => preparedTopic.value ?? activeTopics.value.find((topic) => Number(topic.id) === Number(selectedTopicId.value)) ?? null);
+const selectedTopic = computed(() => preparedTopic.value
+    ?? (Number(props.resumeTopic?.id) === Number(selectedTopicId.value) ? props.resumeTopic : null)
+    ?? activeTopics.value.find((topic) => Number(topic.id) === Number(selectedTopicId.value))
+    ?? props.resumeTopic
+    ?? null);
 const project = computed(() => props.researchProject ?? null);
 const isTopicalOverview = computed(() => currentStep.value === 1 && Boolean(project.value) && !showResearchForm.value && !isResearching.value);
 const selectedCluster = computed(() => project.value?.clusters?.find((cluster) => Number(cluster.id) === Number(selectedClusterId.value)) ?? project.value?.clusters?.[0] ?? null);
@@ -123,6 +134,14 @@ const kdClass = (difficulty) => {
     if (Number(difficulty) <= 69) return 'bg-amber-100 text-amber-800';
     return 'bg-rose-100 text-rose-800';
 };
+const volumeClass = (volume) => {
+    const value = Number(volume);
+    if (!Number.isFinite(value) || value <= 0) return 'bg-zinc-100 text-zinc-500';
+    if (value >= 10000) return 'bg-emerald-100 text-emerald-800';
+    if (value >= 1000) return 'bg-sky-100 text-sky-800';
+    if (value >= 100) return 'bg-amber-100 text-amber-800';
+    return 'bg-zinc-100 text-zinc-700';
+};
 const slugify = (value) => String(value || '').toLowerCase().trim().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 const normalizeOutline = (outline) => (outline ?? []).map((section) => {
     if (typeof section === 'string') return { heading: section, word_count: 160, bullet_points: [] };
@@ -131,6 +150,20 @@ const normalizeOutline = (outline) => (outline ?? []).map((section) => {
 const researchIssue = computed(() => selectedTopic.value?.response?.research?.error || null);
 const recommendedContentType = computed(() => selectedTopic.value?.response?.recommended_content_type || 'blog');
 const intentExplanation = computed(() => selectedTopic.value?.response?.intent_explanation || 'Based on the pages ranking for this keyword.');
+const serpMix = computed(() => selectedTopic.value?.response?.serp_mix ?? {});
+const shortIntentExplanation = computed(() => {
+    const words = String(intentExplanation.value).trim().split(/\s+/).filter(Boolean);
+    return `${words.slice(0, 18).join(' ')}${words.length > 18 ? '…' : ''}`;
+});
+const serpFacts = computed(() => {
+    const facts = [{ value: Number(serpMix.value.results_analyzed ?? sources.value.length), label: 'results checked' }];
+    if (Object.keys(serpMix.value).length) facts.push(
+        { value: Number(serpMix.value.blogs ?? 0), label: 'blogs' },
+        { value: Number(serpMix.value.collections ?? 0), label: 'collections' },
+        { value: Number(serpMix.value.products ?? 0), label: 'products' },
+    );
+    return facts;
+});
 const outlineWordCount = computed(() => outlineSections.value.reduce((total, section) => total + Number(section.word_count || 0), 0));
 
 watch(selectedTopic, (topic) => {
@@ -141,8 +174,41 @@ watch(selectedTopic, (topic) => {
     metaTitle.value = String(topic.response?.draft_metadata?.meta_title || topic.title).slice(0, 70);
     metaDescription.value = String(topic.response?.draft_metadata?.meta_description || `Learn about ${topic.primary_keyword || topic.title} with practical guidance, useful comparisons, and expert tips from our store.`).slice(0, 160);
     articleSlug.value = topic.response?.draft_metadata?.slug || slugify(topic.title);
+    if (typeof window !== 'undefined') {
+        try {
+            const draft = JSON.parse(window.localStorage.getItem(`blog-studio-draft-${topic.id}`) || 'null');
+            if (draft) {
+                outlineTitle.value = draft.outlineTitle || outlineTitle.value;
+                outlineSections.value = normalizeOutline(draft.outlineSections?.length ? draft.outlineSections : outlineSections.value);
+                selectedSourceUrls.value = Array.isArray(draft.selectedSourceUrls) ? draft.selectedSourceUrls : selectedSourceUrls.value;
+                metaTitle.value = draft.metaTitle || metaTitle.value;
+                metaDescription.value = draft.metaDescription || metaDescription.value;
+                articleSlug.value = draft.articleSlug || articleSlug.value;
+            }
+        } catch {
+            window.localStorage.removeItem(`blog-studio-draft-${topic.id}`);
+        }
+    }
     articleResult.value = null;
 }, { immediate: true });
+
+watch(currentStep, (step) => {
+    if (typeof window !== 'undefined' && project.value?.id && [1, 3].includes(Number(step))) {
+        window.localStorage.setItem(`blog-studio-step-${project.value.id}`, String(step));
+    }
+});
+
+watch([outlineTitle, outlineSections, selectedSourceUrls, metaTitle, metaDescription, articleSlug], () => {
+    if (typeof window === 'undefined' || !selectedTopic.value?.id) return;
+    window.localStorage.setItem(`blog-studio-draft-${selectedTopic.value.id}`, JSON.stringify({
+        outlineTitle: outlineTitle.value,
+        outlineSections: outlineSections.value,
+        selectedSourceUrls: selectedSourceUrls.value,
+        metaTitle: metaTitle.value,
+        metaDescription: metaDescription.value,
+        articleSlug: articleSlug.value,
+    }));
+}, { deep: true });
 
 watch(outlineTitle, (title, previousTitle) => {
     if (!metaTitle.value || metaTitle.value === previousTitle) metaTitle.value = title.slice(0, 70);
@@ -346,7 +412,8 @@ onBeforeUnmount(stopProgress);
                         <div><p class="text-xs font-bold uppercase tracking-wider text-teal-700">Blog studio</p><p class="font-black text-zinc-950">Step {{ currentStep }} of 4</p></div>
                     </div>
                     <ol class="space-y-1">
-                        <li v-for="step in workflowSteps" :key="step.number" class="flex gap-3 rounded-xl px-3 py-3" :class="currentStep === step.number ? 'bg-white shadow-sm ring-1 ring-zinc-200' : ''">
+                        <li v-for="step in workflowSteps" :key="step.number" class="relative flex gap-3 rounded-xl px-3 py-3" :class="currentStep === step.number ? 'bg-white shadow-sm ring-1 ring-zinc-200' : ''">
+                            <span v-if="step.number < workflowSteps.length" class="pointer-events-none absolute left-[26px] top-10 h-[calc(100%-24px)] border-l-2 border-dotted" :class="step.number < currentStep ? 'border-teal-500' : 'border-zinc-300'"></span>
                             <div class="mt-0.5 flex size-7 shrink-0 items-center justify-center rounded-full border text-xs font-black" :class="step.number < currentStep ? 'border-teal-700 bg-teal-700 text-white' : step.number === currentStep ? 'border-teal-700 bg-teal-50 text-teal-800 ring-4 ring-teal-50' : 'border-zinc-300 bg-white text-zinc-400'">
                                 <Check v-if="step.number < currentStep" class="size-4" /><span v-else>{{ step.number }}</span>
                             </div>
@@ -441,8 +508,8 @@ onBeforeUnmount(stopProgress);
                                                 <button type="button" class="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-teal-700" @click="expandedPageId = Number(expandedPageId) === Number(page.id) ? null : page.id"><ChevronDown v-if="Number(expandedPageId) === Number(page.id)" class="size-4" /><ChevronRight v-else class="size-4" /></button>
                                                 <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><p class="font-bold text-zinc-950">{{ page.name }}</p><span class="rounded-full px-2 py-0.5 text-[11px] font-bold" :class="page.recommended_content_type === 'blog' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800'">{{ page.recommended_content_type }}</span></div><p class="mt-1 truncate text-sm text-zinc-500">{{ page.primary_keyword }}</p></div>
                                             </div>
-                                            <div class="text-sm font-bold text-zinc-800"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">KD</span>{{ page.keyword_difficulty ?? 'No data' }}</div>
-                                            <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Volume</span>{{ Number(page.search_volume || 0).toLocaleString() }}</div>
+                                            <div class="text-sm font-bold text-zinc-800"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">KD</span><span class="inline-flex min-w-10 justify-center rounded-full px-2.5 py-1 text-xs font-bold" :class="kdClass(page.keyword_difficulty)">{{ page.keyword_difficulty ?? 'N/A' }}</span></div>
+                                            <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Volume</span><span class="inline-flex rounded-full px-2.5 py-1 text-xs font-bold" :class="volumeClass(page.search_volume)">{{ Number(page.search_volume || 0).toLocaleString() }}</span></div>
                                             <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Keywords</span>{{ 1 + (page.supporting_keywords?.length || 0) }}</div>
                                             <button type="button" class="btn btn-primary xl:justify-self-end" :disabled="isPreparingPage" @click="preparePage(page)">{{ page.blog_topic_id ? 'Open brief' : 'Create Blog' }} <ArrowRight class="size-4" /></button>
                                         </div>
@@ -451,7 +518,7 @@ onBeforeUnmount(stopProgress);
                                             <div v-for="keyword in keywordMetrics(page)" :key="`${page.id}-${keyword.keyword}`" class="grid grid-cols-[minmax(0,1fr)_80px_100px_90px] items-center gap-3 border-b border-zinc-100 px-4 py-2.5 text-sm last:border-b-0">
                                                 <span class="truncate font-semibold text-zinc-800">{{ keyword.keyword }}</span>
                                                 <span><span class="inline-flex min-w-9 justify-center rounded-full px-2 py-1 text-xs font-bold" :class="kdClass(keyword.keyword_difficulty)">{{ keyword.keyword_difficulty ?? 'N/A' }}</span></span>
-                                                <span class="text-zinc-600">{{ keyword.search_volume == null ? 'N/A' : Number(keyword.search_volume).toLocaleString() }}</span>
+                                                <span><span class="inline-flex rounded-full px-2 py-1 text-xs font-bold" :class="volumeClass(keyword.search_volume)">{{ keyword.search_volume == null ? 'N/A' : Number(keyword.search_volume).toLocaleString() }}</span></span>
                                                 <span class="text-xs font-bold" :class="keyword.role === 'Primary' ? 'text-teal-700' : 'text-zinc-500'">{{ keyword.role }}</span>
                                             </div>
                                             <div class="flex flex-wrap gap-4 border-t border-zinc-200 px-4 py-3 text-xs text-zinc-500"><span>Opportunity <strong class="text-zinc-800">{{ page.opportunity_score }}/100</strong></span><span>Store relevance <strong class="text-zinc-800">{{ page.store_relevance_score }}/100</strong></span><span>Coverage <strong class="text-zinc-800">{{ page.coverage_status }}</strong></span></div>
@@ -476,9 +543,10 @@ onBeforeUnmount(stopProgress);
                         <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">SERP analyzed · topic set</p><h2 class="mt-1 text-2xl font-bold text-zinc-950">Edit the outline and internal links</h2><p class="mt-1 text-sm text-zinc-500">The topic and structure below were prepared only after reviewing the selected keyword’s first-page results.</p></div>
 
                         <div class="rounded-xl border p-4" :class="recommendedContentType === 'blog' ? 'border-teal-200 bg-teal-50' : 'border-amber-300 bg-amber-50'">
-                            <div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-800'">SERP recommendation</p><p class="mt-1 font-bold text-zinc-950">Best asset type: {{ recommendedContentType }}</p></div><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-zinc-700">{{ selectedTopic?.search_intent || 'mixed intent' }}</span></div>
-                            <p class="mt-2 text-sm leading-6 text-zinc-700">{{ intentExplanation }}</p>
-                            <p v-if="recommendedContentType !== 'blog'" class="mt-2 text-sm font-semibold text-amber-900">Google appears to prefer a {{ recommendedContentType }} page for the exact keyword. You can still create a supporting blog, but the primary ranking asset should be optimized in AI Content Optimization.</p>
+                            <div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-800'">SERP recommendation</p><p class="mt-1 font-bold text-zinc-950">Best ranking asset: {{ recommendedContentType }}</p></div><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-zinc-700">{{ selectedTopic?.search_intent || 'mixed intent' }}</span></div>
+                            <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"><div v-for="fact in serpFacts" :key="fact.label" class="rounded-lg bg-white px-3 py-2 text-center ring-1 ring-black/5"><strong class="block text-lg text-zinc-950">{{ fact.value }}</strong><span class="text-[11px] font-bold uppercase tracking-wide text-zinc-500">{{ fact.label }}</span></div></div>
+                            <p class="mt-3 text-sm font-semibold text-zinc-700">{{ shortIntentExplanation }}</p>
+                            <p v-if="recommendedContentType !== 'blog'" class="mt-2 text-sm font-semibold text-amber-900">Create a supporting blog; optimize the main {{ recommendedContentType }} separately.</p>
                         </div>
 
                         <div v-if="selectedTopic?.response?.title_options?.length" class="rounded-xl border border-zinc-200 bg-zinc-50 p-4"><p class="text-sm font-bold text-zinc-800">Suggested evidence-based titles</p><div class="mt-3 flex flex-wrap gap-2"><button v-for="title in selectedTopic.response.title_options" :key="title" type="button" class="rounded-lg border bg-white px-3 py-2 text-left text-sm font-semibold transition" :class="outlineTitle === title ? 'border-teal-600 text-teal-800 ring-2 ring-teal-100' : 'border-zinc-200 text-zinc-700 hover:border-teal-300'" @click="outlineTitle = title">{{ title }}</button></div></div>
