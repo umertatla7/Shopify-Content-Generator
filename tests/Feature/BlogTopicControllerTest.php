@@ -180,7 +180,47 @@ class BlogTopicControllerTest extends TestCase
             'serp_analyzed_at' => now(),
         ]);
 
-        $response = $this->actingAs($user)->get('/topics');
+        $otherStore = ShopifyStore::query()->create([
+            'account_id' => $account->id,
+            'connected_by' => $user->id,
+            'name' => 'Other Store',
+            'shop_domain' => 'other.myshopify.com',
+            'shop_url' => 'https://other.myshopify.com',
+            'status' => 'connected',
+        ]);
+        $otherProject = ContentResearchProject::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $otherStore->id,
+            'created_by' => $user->id,
+            'seed_keyword' => 'newer unrelated keyword',
+            'status' => 'completed',
+            'completed_at' => now(),
+        ]);
+        $otherCluster = ContentKeywordCluster::query()->create([
+            'account_id' => $account->id,
+            'content_research_project_id' => $otherProject->id,
+            'name' => 'Unrelated project',
+        ]);
+        $otherTopic = BlogTopic::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $otherStore->id,
+            'title' => 'Wrong store topic',
+            'primary_keyword' => 'wrong store keyword',
+            'status' => 'generated',
+        ]);
+        ContentPlanPage::query()->create([
+            'account_id' => $account->id,
+            'shopify_store_id' => $otherStore->id,
+            'content_research_project_id' => $otherProject->id,
+            'content_keyword_cluster_id' => $otherCluster->id,
+            'blog_topic_id' => $otherTopic->id,
+            'name' => 'Wrong store page',
+            'primary_keyword' => 'wrong store keyword',
+            'status' => 'brief_ready',
+            'serp_analyzed_at' => now()->addMinute(),
+        ]);
+
+        $response = $this->actingAs($user)->get('/topics?shop=resume.myshopify.com');
 
         $response->assertOk()->assertInertia(fn (Assert $page) => $page
             ->component('Topics/Index')

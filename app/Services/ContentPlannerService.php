@@ -530,6 +530,8 @@ class ContentPlannerService
         }
 
         $internalLinks = $this->verifiedInternalLinks($page, $brief);
+        $serpMix = $this->normalizeSerpMix($brief['serp_mix'] ?? [], count($research['sources'] ?? []));
+        $recommendedContentType = $this->recommendationFromSerp($page, $brief, $serpMix);
 
         return [
             'title' => $title,
@@ -539,10 +541,10 @@ class ContentPlannerService
                 ->filter()->unique()->take(3)->values()->all(),
             'search_intent' => $brief['search_intent'] ?? $page->search_intent ?? 'informational',
             'blog_intent' => $brief['blog_intent'] ?? 'Informational',
-            'recommended_content_type' => $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent),
+            'recommended_content_type' => $recommendedContentType,
             'intent_explanation' => Str::of((string) ($brief['intent_explanation'] ?? 'The first page shows which content format best matches this search.'))->words(18, '')->toString(),
-            'serp_mix' => $this->normalizeSerpMix($brief['serp_mix'] ?? [], count($research['sources'] ?? [])),
-            'supporting_asset' => $this->normalizeSupportingAsset($page, $brief, $internalLinks),
+            'serp_mix' => $serpMix,
+            'supporting_asset' => $this->normalizeSupportingAsset($page, $brief, $internalLinks, $recommendedContentType),
             'meta_title' => Str::limit($metaTitle, 70, ''),
             'meta_description' => Str::limit((string) ($brief['meta_description'] ?? "Learn about {$page->primary_keyword}, compare the important options, and make a confident decision."), 160, ''),
             'slug' => $slug,
@@ -579,9 +581,35 @@ class ContentPlannerService
         return ['results_analyzed' => $analyzed, ...$normalized];
     }
 
-    private function normalizeSupportingAsset(ContentPlanPage $page, array $brief, Collection $internalLinks): array
+    private function recommendationFromSerp(ContentPlanPage $page, array $brief, array $serpMix): string
     {
-        $type = $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent);
+        $blogs = (int) ($serpMix['blogs'] ?? 0);
+        $collections = (int) ($serpMix['collections'] ?? 0);
+        $products = (int) ($serpMix['products'] ?? 0);
+
+        if ($collections >= 2 && $collections >= $blogs && $collections >= $products) {
+            return 'collection';
+        }
+
+        if ($products >= 2 && $products > $blogs && $products > $collections) {
+            $plannedType = $this->contentType($page->recommended_content_type, $page->search_intent);
+
+            return $plannedType === 'product' ? 'product' : 'collection';
+        }
+
+        if ($blogs >= 2 && $blogs > $collections && $blogs >= $products) {
+            return 'blog';
+        }
+
+        if (($collections + $products) > $blogs && $collections > 0) {
+            return 'collection';
+        }
+
+        return $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent);
+    }
+
+    private function normalizeSupportingAsset(ContentPlanPage $page, array $brief, Collection $internalLinks, string $type): array
+    {
         $suggestion = is_array($brief['supporting_asset'] ?? null) ? $brief['supporting_asset'] : [];
         $matchingAsset = $internalLinks->firstWhere('type', $type);
         $assetTitle = trim((string) data_get($matchingAsset, 'title', $suggestion['title'] ?? ''));

@@ -281,6 +281,7 @@ class ContentPlannerServiceTest extends TestCase
             'title' => 'Aftermarket wheels',
             'meta_title' => 'Aftermarket wheels',
             'slug' => 'aftermarket-wheels',
+            'recommended_content_type' => 'blog',
             'intent_explanation' => 'Collection pages dominate because searchers want to browse products, compare fitment options, review pricing, and shop available wheels immediately.',
             'serp_mix' => ['results_analyzed' => 10, 'blogs' => 1, 'collections' => 7, 'products' => 2],
         ]);
@@ -292,6 +293,7 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertSame(1, $brief['serp_mix']['blogs']);
         $this->assertSame(3, $brief['serp_mix']['collections']);
         $this->assertSame(0, $brief['serp_mix']['products']);
+        $this->assertSame('collection', $brief['recommended_content_type']);
         $this->assertSame('collection', $brief['supporting_asset']['type']);
         $this->assertSame('Aftermarket Wheels', $brief['supporting_asset']['title']);
         $this->assertFalse($brief['supporting_asset']['exists_in_store']);

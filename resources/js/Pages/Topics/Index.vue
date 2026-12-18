@@ -33,7 +33,7 @@ const showResearchForm = ref(!props.researchProject);
 const selectedClusterId = ref(props.researchProject?.clusters?.[0]?.id ?? null);
 const expandedPageId = ref(null);
 const suggestionOffset = ref(0);
-const selectedTopicId = ref(props.resumeTopic?.id ?? activeTopics.value[0]?.id ?? null);
+const selectedTopicId = ref(props.resumeTopic?.id ?? null);
 const selectedSourceUrls = ref([]);
 const outlineTitle = ref('');
 const outlineSections = ref([]);
@@ -88,8 +88,6 @@ const form = useForm({
 const selectedStore = computed(() => props.stores?.find((store) => String(store.id) === String(form.store_id)));
 const selectedTopic = computed(() => preparedTopic.value
     ?? (Number(props.resumeTopic?.id) === Number(selectedTopicId.value) ? props.resumeTopic : null)
-    ?? activeTopics.value.find((topic) => Number(topic.id) === Number(selectedTopicId.value))
-    ?? props.resumeTopic
     ?? null);
 const project = computed(() => props.researchProject ?? null);
 const isTopicalOverview = computed(() => currentStep.value === 1 && Boolean(project.value) && !showResearchForm.value && !isResearching.value);
@@ -140,7 +138,19 @@ const normalizeOutline = (outline) => (outline ?? []).map((section) => {
     return { heading: section?.heading || '', word_count: Number(section?.word_count || 160), bullet_points: [...(section?.bullet_points ?? [])] };
 }).filter((section) => section.heading.trim());
 const researchIssue = computed(() => selectedTopic.value?.response?.research?.error || null);
-const recommendedContentType = computed(() => selectedTopic.value?.response?.recommended_content_type || 'blog');
+const recommendedContentType = computed(() => {
+    const mix = selectedTopic.value?.response?.serp_mix ?? {};
+    const blogs = Number(mix.blogs ?? 0);
+    const collections = Number(mix.collections ?? 0);
+    const products = Number(mix.products ?? 0);
+    if (collections >= 2 && collections >= blogs && collections >= products) return 'collection';
+    if (products >= 2 && products > blogs && products > collections) {
+        return selectedTopic.value?.response?.recommended_content_type === 'product' ? 'product' : 'collection';
+    }
+    if (blogs >= 2 && blogs > collections && blogs >= products) return 'blog';
+    if ((collections + products) > blogs && collections > 0) return 'collection';
+    return selectedTopic.value?.response?.recommended_content_type || 'blog';
+});
 const supportingAsset = computed(() => selectedTopic.value?.response?.supporting_asset ?? {
     type: recommendedContentType.value,
     title: selectedTopic.value?.primary_keyword || seedKeyword.value,
@@ -167,9 +177,24 @@ const outlineWordCount = computed(() => outlineSections.value.reduce((total, sec
 const verifiedInternalLinks = computed(() => (selectedTopic.value?.response?.internal_link_suggestions ?? [])
     .filter((link) => link && typeof link === 'object' && ['product', 'collection'].includes(link.type) && link.url));
 const opportunityRecommendation = computed(() => {
-    if (recommendedContentType.value === 'blog') return 'Publish this article as the primary search asset for this keyword.';
-    const action = supportingAsset.value.exists_in_store ? 'Optimize the existing' : 'Create a';
-    return `${action} ${recommendedContentType.value}, then use this blog to explain it and send qualified shoppers there.`;
+    if (recommendedContentType.value === 'blog') return 'Publish the article as the primary organic asset.';
+    const action = supportingAsset.value.exists_in_store ? 'Optimize the existing' : 'Create a dedicated';
+    return `${action} ${recommendedContentType.value} and make it the primary ranking asset.`;
+});
+const recommendationTitle = computed(() => recommendedContentType.value === 'blog'
+    ? 'Lead with an editorial article'
+    : `${supportingAsset.value.exists_in_store ? 'Optimize' : 'Create'} a ${recommendedContentType.value} page`);
+const articleRole = computed(() => recommendedContentType.value === 'blog'
+    ? 'Primary asset'
+    : `Supporting guide that links shoppers to the ${recommendedContentType.value}`);
+const dominantSerpFormat = computed(() => {
+    const formats = [
+        { label: 'Collection pages', value: Number(serpMix.value.collections ?? 0) },
+        { label: 'Product pages', value: Number(serpMix.value.products ?? 0) },
+        { label: 'Blog articles', value: Number(serpMix.value.blogs ?? 0) },
+        { label: 'Other results', value: Number(serpMix.value.other ?? 0) },
+    ];
+    return formats.sort((left, right) => right.value - left.value)[0];
 });
 const generationActivities = computed(() => [
     {
@@ -247,9 +272,9 @@ watch(outlineTitle, (title, previousTitle) => {
     if (!articleSlug.value || articleSlug.value === slugify(previousTitle)) articleSlug.value = slugify(title);
 });
 
-watch(activeTopics, (topics) => {
-    if (topics.length && !topics.some((topic) => Number(topic.id) === Number(selectedTopicId.value))) selectedTopicId.value = topics[0].id;
-}, { immediate: true });
+watch(() => props.resumeTopic?.id, (topicId) => {
+    if (!preparedTopic.value) selectedTopicId.value = topicId ?? null;
+});
 
 const startProgress = (stages, target) => {
     clearInterval(progressTimer);
@@ -276,9 +301,11 @@ const generate = async () => {
         const response = await window.axios.post(action, form.data(), { headers: { Accept: 'application/json' } });
         if (!Number(response.data?.planned_page_count)) throw new Error('No measurable planned pages were found. Try a more specific keyword.');
         router.reload({
-            only: ['credits', 'topicPlan', 'researchProject'],
+            only: ['credits', 'topicPlan', 'researchProject', 'resumeTopic', 'activeTopics', 'latestGeneration'],
             preserveScroll: false,
             onSuccess: () => {
+                preparedTopic.value = null;
+                selectedTopicId.value = props.resumeTopic?.id ?? null;
                 showResearchForm.value = false;
                 selectedClusterId.value = props.researchProject?.clusters?.[0]?.id ?? null;
                 currentStep.value = 1;
@@ -301,6 +328,7 @@ const beginNewResearch = () => {
     form.clearErrors();
     articleResult.value = null;
     preparedTopic.value = null;
+    selectedTopicId.value = null;
     showResearchForm.value = true;
     currentStep.value = 1;
 };
@@ -574,20 +602,26 @@ onBeforeUnmount(stopProgress);
                     <section v-else-if="currentStep === 2" class="space-y-6">
                         <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">SERP analyzed · opportunity ready</p><h2 class="mt-1 text-2xl font-bold text-zinc-950">Review the keyword opportunity</h2><p class="mt-1 text-sm text-zinc-500">Confirm the recommendation, article title, and evidence before shaping the outline.</p></div>
 
-                        <div class="overflow-hidden rounded-2xl border shadow-sm" :class="recommendedContentType === 'blog' ? 'border-teal-200 bg-gradient-to-br from-teal-50 to-white' : 'border-amber-300 bg-gradient-to-br from-amber-50 to-white'">
-                            <div class="p-5 sm:p-6">
-                                <div class="flex flex-wrap items-start justify-between gap-4">
-                                    <div><p class="text-xs font-black uppercase tracking-[0.16em]" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-800'">Best search opportunity</p><h3 class="mt-2 text-xl font-black text-zinc-950">{{ selectedTopic?.primary_keyword }}</h3><p class="mt-2 max-w-2xl text-sm font-semibold text-zinc-700">{{ opportunityRecommendation }}</p></div>
-                                    <div class="rounded-xl bg-white px-4 py-3 text-center shadow-sm ring-1 ring-black/5"><span class="block text-[11px] font-bold uppercase tracking-wide text-zinc-500">Recommended companion</span><strong class="mt-1 block text-lg capitalize" :class="recommendedContentType === 'blog' ? 'text-teal-800' : 'text-amber-800'">{{ recommendedContentType }}</strong></div>
-                                </div>
-                                <div class="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4"><div v-for="fact in serpFacts" :key="fact.label" class="rounded-lg bg-white px-3 py-2 text-center ring-1 ring-black/5"><strong class="block text-lg text-zinc-950">{{ fact.value }}</strong><span class="text-[11px] font-bold uppercase tracking-wide text-zinc-500">{{ fact.label }}</span></div></div>
-                                <div class="mt-4 flex flex-wrap gap-2"><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-zinc-700 ring-1 ring-black/5">{{ selectedTopic?.search_intent || 'mixed intent' }}</span><span class="rounded-full bg-white px-3 py-1 text-xs font-semibold text-zinc-600 ring-1 ring-black/5">{{ shortIntentExplanation }}</span></div>
+                        <div class="overflow-hidden rounded-2xl border border-zinc-200 bg-white shadow-sm">
+                            <div class="flex flex-wrap items-center justify-between gap-4 bg-zinc-950 px-5 py-4 text-white sm:px-6">
+                                <div><p class="text-[11px] font-black uppercase tracking-[0.2em] text-teal-300">Evidence-based SEO decision</p><h3 class="mt-1 text-xl font-black">{{ selectedTopic?.primary_keyword }}</h3></div>
+                                <span class="rounded-full bg-white/10 px-3 py-1.5 text-xs font-bold text-zinc-100 ring-1 ring-white/15">{{ selectedTopic?.search_intent || 'mixed intent' }}</span>
                             </div>
-                        </div>
-
-                        <div v-if="recommendedContentType !== 'blog'" class="rounded-xl border border-sky-200 bg-sky-50 p-4">
-                            <div class="flex flex-wrap items-start justify-between gap-3"><div><p class="text-xs font-black uppercase tracking-wide text-sky-700">Supporting {{ recommendedContentType }}</p><h3 class="mt-1 font-black text-zinc-950">{{ supportingAsset.exists_in_store ? 'Link the blog to' : 'Also create' }} “{{ supportingAsset.title }}”</h3></div><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-sky-800">{{ supportingAsset.exists_in_store ? 'Verified in Shopify' : 'Not found in Shopify' }}</span></div>
-                            <p class="mt-2 text-sm text-zinc-700">{{ supportingAsset.reason }}</p>
+                            <div class="grid gap-4 p-5 sm:p-6 lg:grid-cols-[1.35fr_.8fr]">
+                                <div class="rounded-2xl border p-5" :class="recommendedContentType === 'blog' ? 'border-teal-200 bg-teal-50' : 'border-amber-200 bg-amber-50'">
+                                    <div class="flex items-start gap-4">
+                                        <div class="flex size-11 shrink-0 items-center justify-center rounded-xl bg-white shadow-sm ring-1 ring-black/5" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-700'"><FileText v-if="recommendedContentType === 'blog'" class="size-5" /><Layers3 v-else class="size-5" /></div>
+                                        <div><p class="text-[11px] font-black uppercase tracking-[0.16em]" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-800'">Primary ranking asset</p><h4 class="mt-1 text-lg font-black text-zinc-950">{{ recommendationTitle }}</h4><p class="mt-2 text-sm font-semibold leading-6 text-zinc-700">{{ opportunityRecommendation }}</p></div>
+                                    </div>
+                                    <div v-if="recommendedContentType !== 'blog'" class="mt-4 flex flex-wrap items-center justify-between gap-2 rounded-xl bg-white px-4 py-3 ring-1 ring-black/5"><div><p class="text-xs font-bold text-zinc-500">Suggested page</p><p class="mt-0.5 text-sm font-black text-zinc-900">{{ supportingAsset.title }}</p></div><span class="rounded-full px-3 py-1 text-xs font-bold" :class="supportingAsset.exists_in_store ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'">{{ supportingAsset.exists_in_store ? 'Already in Shopify' : 'Create in Shopify' }}</span></div>
+                                </div>
+                                <div class="space-y-3">
+                                    <div class="rounded-xl border border-zinc-200 bg-zinc-50 p-4"><p class="text-[11px] font-black uppercase tracking-wide text-zinc-500">Why this decision</p><div class="mt-2 flex items-end gap-2"><strong class="text-3xl text-zinc-950">{{ dominantSerpFormat.value }}</strong><span class="pb-1 text-sm font-bold text-zinc-600">{{ dominantSerpFormat.label }}</span></div><p class="mt-2 text-xs leading-5 text-zinc-500">Dominant format across {{ serpMix.results_analyzed || sources.length }} first-page results.</p></div>
+                                    <div class="rounded-xl border border-violet-200 bg-violet-50 p-4"><p class="text-[11px] font-black uppercase tracking-wide text-violet-700">Role of this blog</p><p class="mt-2 text-sm font-black leading-5 text-zinc-900">{{ articleRole }}</p></div>
+                                </div>
+                            </div>
+                            <div class="grid grid-cols-2 border-t border-zinc-200 bg-zinc-50 sm:grid-cols-4"><div v-for="fact in serpFacts" :key="fact.label" class="border-r border-zinc-200 px-3 py-3 text-center last:border-r-0"><strong class="block text-lg text-zinc-950">{{ fact.value }}</strong><span class="text-[10px] font-bold uppercase tracking-wide text-zinc-500">{{ fact.label }}</span></div></div>
+                            <div class="border-t border-zinc-200 px-5 py-3 text-sm font-medium text-zinc-600 sm:px-6">{{ shortIntentExplanation }}</div>
                         </div>
 
                         <div v-if="selectedTopic?.response?.title_options?.length" class="rounded-xl border border-zinc-200 bg-zinc-50 p-4"><p class="text-sm font-bold text-zinc-800">Suggested article titles</p><div class="mt-3 flex flex-wrap gap-2"><button v-for="title in selectedTopic.response.title_options" :key="title" type="button" class="rounded-lg border bg-white px-3 py-2 text-left text-sm font-semibold transition" :class="outlineTitle === title ? 'border-teal-600 text-teal-800 ring-2 ring-teal-100' : 'border-zinc-200 text-zinc-700 hover:border-teal-300'" @click="outlineTitle = title">{{ title }}</button></div></div>

@@ -44,9 +44,14 @@ class BlogTopicController extends Controller
         $credits = app(CreditService::class);
         $planLimits = app(PlanLimitService::class);
         $shopifyContext = app(ShopifyContext::class);
+        $contextShop = data_get($shopifyContext->remember($request), 'shop');
+        $contextStoreId = $contextShop
+            ? ShopifyStore::query()->forAccount($accountId)->where('shop_domain', $contextShop)->value('id')
+            : null;
 
         $latestGeneration = AIGeneration::query()
             ->forAccount($accountId)
+            ->when($contextStoreId, fn ($query) => $query->where('shopify_store_id', $contextStoreId))
             ->where('type', 'topic_generation')
             ->latest('id')
             ->first(['id', 'shopify_store_id', 'status', 'metadata', 'error_message', 'started_at', 'completed_at']);
@@ -55,6 +60,7 @@ class BlogTopicController extends Controller
             ->with(['store:id,name', 'blogs:id,blog_topic_id,title,status'])
             ->withCount('blogs')
             ->forAccount($accountId)
+            ->when($contextStoreId, fn ($query) => $query->where('shopify_store_id', $contextStoreId))
             ->when(
                 $latestGeneration,
                 fn ($query) => $query->where('ai_generation_id', $latestGeneration->id),
@@ -65,6 +71,7 @@ class BlogTopicController extends Controller
 
         $latestResearchProject = ContentResearchProject::query()
             ->forAccount($accountId)
+            ->when($contextStoreId, fn ($query) => $query->where('shopify_store_id', $contextStoreId))
             ->with(['clusters.pages.blogTopic'])
             ->latest('id')
             ->first();
@@ -100,6 +107,8 @@ class BlogTopicController extends Controller
                 ->forAccount($accountId)
                 ->withCount(['products', 'collections', 'blogs'])
                 ->get(['id', 'name', 'country', 'default_language', 'primary_locale', 'timezone'])
+                ->sortByDesc(fn (ShopifyStore $store): bool => (int) $store->id === (int) $contextStoreId)
+                ->values()
                 ->map(fn (ShopifyStore $store) => [
                     ...$store->toArray(),
                     'topic_generation_url' => $shopifyContext->decorate(route('topics.generate', $store), $request),
@@ -110,6 +119,7 @@ class BlogTopicController extends Controller
             'keywordSuggestions' => $this->keywordSuggestions($accountId),
             'collections' => ShopifyCollection::query()
                 ->forAccount($accountId)
+                ->when($contextStoreId, fn ($query) => $query->where('shopify_store_id', $contextStoreId))
                 ->orderBy('title')
                 ->get(['id', 'shopify_store_id', 'shopify_collection_id', 'title', 'handle', 'product_count']),
             'latestGeneration' => $latestGeneration,
