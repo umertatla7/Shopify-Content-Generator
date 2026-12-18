@@ -7,6 +7,7 @@ use App\Models\ContentKeywordCluster;
 use App\Models\ContentPlanPage;
 use App\Models\ContentResearchProject;
 use App\Models\Product;
+use App\Models\ShopifyCollection;
 use App\Models\ShopifyStore;
 use App\Models\User;
 use App\Services\AI\AIProviderInterface;
@@ -300,6 +301,14 @@ class ContentPlannerServiceTest extends TestCase
 
     public function test_existing_collection_is_used_as_the_blog_internal_link_companion(): void
     {
+        [, $store] = $this->workspace();
+        $collection = ShopifyCollection::query()->create([
+            'account_id' => $store->account_id,
+            'shopify_store_id' => $store->id,
+            'shopify_collection_id' => 'gid://shopify/Collection/9',
+            'title' => 'Tesla Wheels',
+            'handle' => 'tesla-wheels',
+        ]);
         $planner = app(ContentPlannerService::class);
         $method = new \ReflectionMethod($planner, 'normalizeBrief');
         $page = new ContentPlanPage([
@@ -308,11 +317,13 @@ class ContentPlannerServiceTest extends TestCase
             'search_intent' => 'transactional',
             'recommended_content_type' => 'collection',
         ]);
+        $page->setRelation('store', $store);
 
         $brief = $method->invoke($planner, $page, ['sources' => []], [
             'title' => 'How to Choose Aftermarket Wheels for Your Tesla',
             'recommended_content_type' => 'collection',
             'related_collections' => [['id' => 9, 'title' => 'Tesla Wheels', 'handle' => 'tesla-wheels']],
+            'internal_link_suggestions' => ['Imaginary Tesla wheel category'],
             'supporting_asset' => [
                 'type' => 'collection',
                 'title' => 'Tesla Wheels',
@@ -326,6 +337,15 @@ class ContentPlannerServiceTest extends TestCase
         $this->assertSame('Tesla Wheels', $brief['supporting_asset']['title']);
         $this->assertTrue($brief['supporting_asset']['exists_in_store']);
         $this->assertSame('shop Tesla wheels', $brief['supporting_asset']['internal_link_anchor']);
+        $this->assertSame('/collections/tesla-wheels', $brief['supporting_asset']['url']);
+        $this->assertSame([[
+            'type' => 'collection',
+            'id' => $collection->id,
+            'title' => 'Tesla Wheels',
+            'handle' => 'tesla-wheels',
+            'url' => '/collections/tesla-wheels',
+        ]], $brief['internal_link_suggestions']);
+        $this->assertStringNotContainsString('Imaginary', json_encode($brief['internal_link_suggestions']));
     }
 
     private function workspace(): array

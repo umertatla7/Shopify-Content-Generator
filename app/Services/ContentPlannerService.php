@@ -529,6 +529,8 @@ class ContentPlannerService
             ]);
         }
 
+        $internalLinks = $this->verifiedInternalLinks($page, $brief);
+
         return [
             'title' => $title,
             'title_options' => collect($brief['title_options'] ?? [$title])
@@ -540,15 +542,15 @@ class ContentPlannerService
             'recommended_content_type' => $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent),
             'intent_explanation' => Str::of((string) ($brief['intent_explanation'] ?? 'The first page shows which content format best matches this search.'))->words(18, '')->toString(),
             'serp_mix' => $this->normalizeSerpMix($brief['serp_mix'] ?? [], count($research['sources'] ?? [])),
-            'supporting_asset' => $this->normalizeSupportingAsset($page, $brief),
+            'supporting_asset' => $this->normalizeSupportingAsset($page, $brief, $internalLinks),
             'meta_title' => Str::limit($metaTitle, 70, ''),
             'meta_description' => Str::limit((string) ($brief['meta_description'] ?? "Learn about {$page->primary_keyword}, compare the important options, and make a confident decision."), 160, ''),
             'slug' => $slug,
             'estimated_article_size' => $brief['estimated_article_size'] ?? (($research['target_word_count'] ?? null) ? $research['target_word_count'].' words' : '1,200-1,600 words'),
             'suggested_outline' => $outline->all(),
-            'related_products' => collect($brief['related_products'] ?? [])->take(12)->values()->all(),
-            'related_collections' => collect($brief['related_collections'] ?? [])->take(10)->values()->all(),
-            'internal_link_suggestions' => collect($brief['internal_link_suggestions'] ?? [])->take(12)->values()->all(),
+            'related_products' => $internalLinks->where('type', 'product')->values()->all(),
+            'related_collections' => $internalLinks->where('type', 'collection')->values()->all(),
+            'internal_link_suggestions' => $internalLinks->values()->all(),
         ];
     }
 
@@ -577,28 +579,95 @@ class ContentPlannerService
         return ['results_analyzed' => $analyzed, ...$normalized];
     }
 
-    private function normalizeSupportingAsset(ContentPlanPage $page, array $brief): array
+    private function normalizeSupportingAsset(ContentPlanPage $page, array $brief, Collection $internalLinks): array
     {
         $type = $this->contentType($brief['recommended_content_type'] ?? $page->recommended_content_type, $brief['search_intent'] ?? $page->search_intent);
         $suggestion = is_array($brief['supporting_asset'] ?? null) ? $brief['supporting_asset'] : [];
-        $related = $type === 'collection' ? collect($brief['related_collections'] ?? []) : collect($brief['related_products'] ?? []);
-        $matchingAsset = $related->first();
-        $assetTitle = trim((string) ($suggestion['title'] ?? data_get($matchingAsset, 'title', is_string($matchingAsset) ? $matchingAsset : '')));
+        $matchingAsset = $internalLinks->firstWhere('type', $type);
+        $assetTitle = trim((string) data_get($matchingAsset, 'title', $suggestion['title'] ?? ''));
         if ($assetTitle === '') {
             $assetTitle = Str::headline($page->primary_keyword);
-        }
-        $exists = filter_var($suggestion['exists_in_store'] ?? null, FILTER_VALIDATE_BOOLEAN);
-        if ($matchingAsset) {
-            $exists = true;
         }
 
         return [
             'type' => $type,
             'title' => $assetTitle,
-            'exists_in_store' => $exists,
+            'exists_in_store' => (bool) $matchingAsset,
+            'url' => data_get($matchingAsset, 'url'),
             'reason' => Str::of((string) ($suggestion['reason'] ?? "Use the article to explain this {$type} topic and guide readers to the relevant store page."))->words(18, '')->toString(),
             'internal_link_anchor' => trim((string) ($suggestion['internal_link_anchor'] ?? $assetTitle)),
         ];
+    }
+
+    /**
+     * Return only links that resolve to products or collections currently synced
+     * from this Shopify store. AI suggestions are ranking hints, never link data.
+     */
+    private function verifiedInternalLinks(ContentPlanPage $page, array $brief): Collection
+    {
+        $store = $page->store;
+        if (! $store) {
+            return collect();
+        }
+
+        $candidates = collect()
+            ->concat($store->collections()->select(['id', 'title', 'handle', 'url'])->get()->map(fn ($asset): array => [
+                'type' => 'collection',
+                'id' => $asset->id,
+                'title' => $asset->title,
+                'handle' => $asset->handle,
+                'url' => $asset->url ?: ($asset->handle ? '/collections/'.$asset->handle : null),
+            ]))
+            ->concat($store->products()->select(['id', 'title', 'handle', 'url'])->get()->map(fn ($asset): array => [
+                'type' => 'product',
+                'id' => $asset->id,
+                'title' => $asset->title,
+                'handle' => $asset->handle,
+                'url' => $asset->url ?: ($asset->handle ? '/products/'.$asset->handle : null),
+            ]))
+            ->filter(fn (array $asset): bool => filled($asset['title']) && filled($asset['url']))
+            ->values();
+
+        if ($candidates->isEmpty()) {
+            return collect();
+        }
+
+        $suggestions = collect($brief['internal_link_suggestions'] ?? [])
+            ->concat(collect($brief['related_products'] ?? []))
+            ->concat(collect($brief['related_collections'] ?? []))
+            ->push($brief['supporting_asset'] ?? [])
+            ->map(function ($suggestion): string {
+                if (is_string($suggestion)) {
+                    return $suggestion;
+                }
+
+                return implode(' ', array_filter([
+                    data_get($suggestion, 'title'),
+                    data_get($suggestion, 'handle'),
+                    data_get($suggestion, 'url'),
+                    data_get($suggestion, 'internal_link_anchor'),
+                ]));
+            })->filter()->implode(' ');
+
+        $contextTokens = collect($this->normalizedTokens(implode(' ', [
+            $page->primary_keyword,
+            ...($page->supporting_keywords ?? []),
+            $suggestions,
+        ])))->unique();
+
+        return $candidates->map(function (array $asset) use ($contextTokens): array {
+            $assetTokens = collect($this->normalizedTokens(implode(' ', [
+                $asset['title'],
+                $asset['handle'],
+            ])))->unique();
+            $asset['_score'] = $assetTokens->intersect($contextTokens)->count();
+
+            return $asset;
+        })->filter(fn (array $asset): bool => $asset['_score'] > 0)
+            ->sortByDesc('_score')
+            ->take(6)
+            ->map(fn (array $asset): array => Arr::except($asset, ['_score']))
+            ->values();
     }
 
     private function candidateIsUsable(array $candidate, string $language): bool

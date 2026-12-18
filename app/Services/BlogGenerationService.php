@@ -308,7 +308,7 @@ class BlogGenerationService
     {
         $store = $topic->store;
 
-        return 'Create the SEO draft shell for a Shopify blog article, but do not write the full article body yet. Return JSON with title, seo_title, meta_title, meta_description, slug, excerpt, faq array, internal_links array, product_links array, featured_image_idea, primary_keyword, secondary_keywords, seo_score, readability_score. The full body will be generated in a later step. '.
+        return 'Create the SEO draft shell for a Shopify blog article, but do not write the full article body yet. Return JSON with title, seo_title, meta_title, meta_description, slug, excerpt, faq array, internal_links array, product_links array, featured_image_idea, primary_keyword, secondary_keywords, seo_score, readability_score. The full body will be generated in a later step. Only use URLs listed in allowed_internal_links for internal_links or product_links; never invent a store URL. '.
             json_encode([
                 'store' => $store->only(['name', 'country', 'default_language', 'brand_tone']),
                 'knowledge_base' => $store->knowledgeBase ? [
@@ -324,6 +324,7 @@ class BlogGenerationService
                 'topic' => $topic->only(['title', 'primary_keyword', 'secondary_keywords', 'search_intent', 'estimated_article_size', 'suggested_outline', 'target_region', 'target_language', 'tone', 'seo_focus']),
                 'selected_research_sources' => data_get($topic->response, 'selected_sources', []),
                 'confirmed_metadata' => data_get($topic->response, 'draft_metadata', []),
+                'allowed_internal_links' => data_get($topic->response, 'internal_link_suggestions', []),
                 'products' => $this->productContext($store, 12),
                 'collections' => $this->collectionContext($store, 8),
             ]);
@@ -338,12 +339,13 @@ class BlogGenerationService
             : ($blog->topic?->estimated_article_size ?? '1,000-1,500 words');
         $confirmedTone = $options['tone'] ?? $blog->topic?->tone ?? $store->brand_tone ?? 'Professional';
 
-        return 'Write the complete long-form body for this Shopify SEO blog. Return valid JSON only with keys: body, faq, internal_links, product_links, featured_image_idea, seo_score, readability_score. The body must be HTML with one H1, multiple H2/H3 sections, useful paragraphs, natural product/collection references, and enough depth to match the estimated article size. Follow each outline section word_count target closely while fully covering its bullet points. If the estimated article size says 1000 words, write at least about 1000 words. Match the confirmed blog tone exactly. Do not return a short placeholder, outline, or summary. '.
+        return 'Write the complete long-form body for this Shopify SEO blog. Return valid JSON only with keys: body, faq, internal_links, product_links, featured_image_idea, seo_score, readability_score. The body must be HTML with one H1, multiple H2/H3 sections, useful paragraphs, natural product/collection references, and enough depth to match the estimated article size. Follow each outline section word_count target closely while fully covering its bullet points. If the estimated article size says 1000 words, write at least about 1000 words. Match the confirmed blog tone exactly. Only link to URLs listed in allowed_internal_links; never invent a store product, collection, or URL. Do not return a short placeholder, outline, or summary. '.
             json_encode([
                 'estimated_article_size' => $estimatedSize,
                 'confirmed_blog_tone' => $confirmedTone,
                 'existing_blog_metadata' => $blog->only(['title', 'meta_title', 'meta_description', 'slug', 'excerpt', 'primary_keyword', 'secondary_keywords']),
                 'topic' => $blog->topic?->only(['title', 'primary_keyword', 'secondary_keywords', 'search_intent', 'estimated_article_size', 'suggested_outline', 'target_region', 'target_language', 'tone', 'seo_focus', 'product_category', 'related_collections']),
+                'allowed_internal_links' => data_get($blog->topic?->response, 'internal_link_suggestions', []),
                 'store' => $store->only(['name', 'country', 'default_language', 'brand_tone']),
                 'knowledge_base' => $knowledgeBase ? [
                     'summary' => $knowledgeBase->summary,

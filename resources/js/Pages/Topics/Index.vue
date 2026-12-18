@@ -23,10 +23,10 @@ const initialTopicCount = computed(() => remainingAllowance.value == null ? 4 : 
 const activeTopics = computed(() => props.activeTopics ?? []);
 const preparedTopic = ref(null);
 const savedWorkflowStep = () => {
-    if (typeof window === 'undefined' || !props.researchProject?.id) return props.resumeTopic ? 3 : 1;
+    if (typeof window === 'undefined' || !props.researchProject?.id) return props.resumeTopic ? 2 : 1;
     const saved = Number(window.localStorage.getItem(`blog-studio-step-${props.researchProject.id}`));
-    if (props.resumeTopic && [1, 3].includes(saved)) return saved;
-    return props.resumeTopic ? 3 : 1;
+    if (props.resumeTopic && [1, 2, 3].includes(saved)) return saved;
+    return props.resumeTopic ? 2 : 1;
 };
 const currentStep = ref(savedWorkflowStep());
 const showResearchForm = ref(!props.researchProject);
@@ -60,8 +60,8 @@ let progressTimer = null;
 
 const workflowSteps = [
     { number: 1, title: 'Topical overview', description: 'Research clusters, planned pages, and keyword groups.' },
-    { number: 2, title: 'Analyze SERP & set topic', description: 'Read the complete first page before choosing the angle.' },
-    { number: 3, title: 'Edit outline', description: 'Confirm structure, references, and internal links.' },
+    { number: 2, title: 'Review opportunity', description: 'Confirm the SERP recommendation, title, and evidence.' },
+    { number: 3, title: 'Build outline', description: 'Shape article sections and verified store links.' },
     { number: 4, title: 'Generate blog post', description: 'Create the optimized article workspace.' },
 ];
 const researchSteps = [
@@ -76,14 +76,6 @@ const prepareSteps = [
     { title: 'Set Blog Topic', detail: 'Creating the evidence-based title, metadata, and content brief.' },
     { title: 'Prepare editable outline', detail: 'Mapping coverage, internal links, and supporting keywords into sections.' },
 ];
-const articleSteps = [
-    { title: 'Confirming your brief', detail: 'Saving the topic, sources, and outline.' },
-    { title: 'Reading reference pages', detail: 'Extracting useful coverage and structure without copying.' },
-    { title: 'Mapping semantic coverage', detail: 'Connecting related terms, questions, and search intent.' },
-    { title: 'Writing the article', detail: 'Turning the approved outline into a complete, useful body.' },
-    { title: 'Running quality checks', detail: 'Reviewing on-page SEO, metadata, structure, and readability.' },
-];
-
 const form = useForm({
     store_id: selectedStoreId.value,
     seed_keyword: '',
@@ -172,6 +164,39 @@ const serpFacts = computed(() => {
     return facts;
 });
 const outlineWordCount = computed(() => outlineSections.value.reduce((total, section) => total + Number(section.word_count || 0), 0));
+const verifiedInternalLinks = computed(() => (selectedTopic.value?.response?.internal_link_suggestions ?? [])
+    .filter((link) => link && typeof link === 'object' && ['product', 'collection'].includes(link.type) && link.url));
+const opportunityRecommendation = computed(() => {
+    if (recommendedContentType.value === 'blog') return 'Publish this article as the primary search asset for this keyword.';
+    const action = supportingAsset.value.exists_in_store ? 'Optimize the existing' : 'Create a';
+    return `${action} ${recommendedContentType.value}, then use this blog to explain it and send qualified shoppers there.`;
+});
+const generationActivities = computed(() => [
+    {
+        title: 'Validating the approved brief',
+        detail: `Checking ${selectedSourceUrls.value.length} SERP references, the selected title, and article metadata.`,
+    },
+    ...outlineSections.value.map((section, index) => ({
+        title: `Writing section ${index + 1}: ${section.heading}`,
+        detail: `Drafting about ${Number(section.word_count || 0).toLocaleString()} words across ${section.bullet_points?.length || 0} approved key points.`,
+    })),
+    {
+        title: 'Building FAQs and semantic coverage',
+        detail: 'Answering follow-up questions and adding relevant entities, specifications, and technical terms.',
+    },
+    {
+        title: 'Resolving verified internal links',
+        detail: `Adding ${verifiedInternalLinks.value.length} synced Shopify product or collection links where they naturally help readers.`,
+    },
+    {
+        title: 'Applying on-page SEO',
+        detail: 'Finalizing the heading hierarchy, meta title, description, slug, and keyword placement.',
+    },
+    {
+        title: 'Running article quality checks',
+        detail: 'Checking readability, intent coverage, duplication, technical SEO, and link integrity.',
+    },
+]);
 
 watch(selectedTopic, (topic) => {
     if (!topic) return;
@@ -200,7 +225,7 @@ watch(selectedTopic, (topic) => {
 }, { immediate: true });
 
 watch(currentStep, (step) => {
-    if (typeof window !== 'undefined' && project.value?.id && [1, 3].includes(Number(step))) {
+    if (typeof window !== 'undefined' && project.value?.id && [1, 2, 3].includes(Number(step))) {
         window.localStorage.setItem(`blog-studio-step-${project.value.id}`, String(step));
     }
 });
@@ -290,7 +315,7 @@ const preparePage = async (page) => {
         preparedTopic.value = response.data?.topic || null;
         selectedTopicId.value = preparedTopic.value?.id ?? null;
         if (!preparedTopic.value) throw new Error('The SERP brief could not be prepared.');
-        currentStep.value = 3;
+        currentStep.value = 2;
         window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (error) {
         form.setError('topics', error.response?.data?.message || error.message || 'SERP analysis failed.');
@@ -308,7 +333,7 @@ const generateArticle = async () => {
     isGeneratingArticle.value = true;
     articleResult.value = null;
     form.clearErrors();
-    startProgress(articleSteps, articleStage);
+    startProgress(generationActivities.value, articleStage);
     try {
         const response = await window.axios.post(appUrl(`/topics/${selectedTopic.value.id}/generate-blog`), {
             title: outlineTitle.value.trim(),
@@ -329,7 +354,7 @@ const generateArticle = async () => {
         editableMetaTitle.value = articleResult.value?.meta_title || '';
         editableMetaDescription.value = articleResult.value?.meta_description || '';
         editableSlug.value = articleResult.value?.slug || '';
-        articleStage.value = articleSteps.length;
+        articleStage.value = generationActivities.value.length;
     } catch (error) {
         const errors = error.response?.data?.errors;
         const message = errors ? Object.values(errors).flat()[0] : error.response?.data?.message || error.message;
@@ -506,14 +531,14 @@ onBeforeUnmount(stopProgress);
                             <div class="min-w-0 overflow-hidden rounded-xl border border-zinc-200">
                                 <div class="border-b border-zinc-200 bg-zinc-50 px-4 py-3"><div class="flex flex-wrap items-center justify-between gap-3"><div><h3 class="font-bold text-zinc-950">{{ selectedCluster?.name }}</h3><p class="mt-1 text-xs text-zinc-500">{{ selectedCluster?.description }}</p></div><span class="rounded-full bg-white px-2.5 py-1 text-xs font-bold text-zinc-600">{{ selectedCluster?.search_intent || 'mixed intent' }}</span></div></div>
                                 <div class="hidden grid-cols-[minmax(260px,1fr)_70px_90px_110px_150px] gap-4 border-b border-zinc-200 bg-zinc-50/70 px-5 py-2.5 text-xs font-bold uppercase tracking-wide text-zinc-500 xl:grid">
-                                    <span>Blog opportunity</span><span>KD</span><span>Volume</span><span>Keywords</span><span class="text-right">Action</span>
+                                    <span>Keyword opportunity</span><span>KD</span><span>Volume</span><span>Keywords</span><span class="text-right">Action</span>
                                 </div>
                                 <div class="divide-y divide-zinc-100">
                                     <div v-for="page in selectedCluster?.pages" :key="page.id" class="p-4">
                                         <div class="grid items-center gap-3 xl:grid-cols-[minmax(260px,1fr)_70px_90px_110px_150px] xl:gap-4">
                                             <div class="flex min-w-0 items-center gap-3">
                                                 <button type="button" class="rounded p-1 text-zinc-400 hover:bg-zinc-100 hover:text-teal-700" @click="expandedPageId = Number(expandedPageId) === Number(page.id) ? null : page.id"><ChevronDown v-if="Number(expandedPageId) === Number(page.id)" class="size-4" /><ChevronRight v-else class="size-4" /></button>
-                                                <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><p class="font-bold text-zinc-950">{{ page.name }}</p><span class="rounded-full px-2 py-0.5 text-[11px] font-bold" :class="page.recommended_content_type === 'blog' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800'" :title="`${page.recommended_content_type} companion opportunity; the generated output is still a blog article`">{{ page.recommended_content_type }}</span></div><p class="mt-1 truncate text-sm text-zinc-500">{{ page.primary_keyword }}</p></div>
+                                                <div class="min-w-0 flex-1"><div class="flex flex-wrap items-center gap-2"><p class="text-base font-black text-zinc-950">{{ page.primary_keyword }}</p><span class="rounded-full px-2 py-0.5 text-[11px] font-bold" :class="page.recommended_content_type === 'blog' ? 'bg-violet-100 text-violet-800' : 'bg-amber-100 text-amber-800'" :title="`${page.recommended_content_type} companion opportunity; the generated output is still a blog article`">{{ page.recommended_content_type }}</span></div><p class="mt-1 truncate text-xs text-zinc-500"><span class="font-semibold">Suggested blog angle:</span> {{ page.name }}</p></div>
                                             </div>
                                             <div class="text-sm font-bold text-zinc-800"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">KD</span><span class="inline-flex min-w-10 justify-center rounded-full px-2.5 py-1 text-xs font-bold" :class="kdClass(page.keyword_difficulty)">{{ page.keyword_difficulty ?? 'N/A' }}</span></div>
                                             <div class="text-sm font-semibold text-zinc-700"><span class="mr-1 text-xs font-normal text-zinc-500 xl:hidden">Volume</span><span class="inline-flex rounded-full px-2.5 py-1 text-xs font-bold" :class="volumeClass(page.search_volume)">{{ Number(page.search_volume || 0).toLocaleString() }}</span></div>
@@ -536,7 +561,7 @@ onBeforeUnmount(stopProgress);
                         </div>
                     </section>
 
-                    <section v-else-if="currentStep === 2" class="mx-auto max-w-3xl py-4 sm:py-8">
+                    <section v-else-if="currentStep === 2 && isPreparingPage" class="mx-auto max-w-3xl py-4 sm:py-8">
                         <div class="mb-8 text-center"><LoaderCircle class="mx-auto size-10 animate-spin text-teal-700" /><h2 class="mt-4 text-2xl font-bold text-zinc-950">Preparing the evidence-based blog brief</h2><p class="mt-2 text-sm text-zinc-500">No outline is created until the selected keyword’s SERP has been analyzed.</p></div>
                         <div class="space-y-3">
                             <div v-for="(step, index) in prepareSteps" :key="step.title" class="flex gap-4 rounded-xl border p-4" :class="index === prepareStage ? 'border-teal-200 bg-teal-50' : index < prepareStage ? 'border-zinc-200 bg-white' : 'border-zinc-100 bg-zinc-50 opacity-60'">
@@ -546,40 +571,54 @@ onBeforeUnmount(stopProgress);
                         </div>
                     </section>
 
-                    <section v-else-if="currentStep === 3" class="space-y-6">
-                        <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">SERP analyzed · topic set</p><h2 class="mt-1 text-2xl font-bold text-zinc-950">Edit the outline and internal links</h2><p class="mt-1 text-sm text-zinc-500">The topic and structure below were prepared only after reviewing the selected keyword’s first-page results.</p></div>
+                    <section v-else-if="currentStep === 2" class="space-y-6">
+                        <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">SERP analyzed · opportunity ready</p><h2 class="mt-1 text-2xl font-bold text-zinc-950">Review the keyword opportunity</h2><p class="mt-1 text-sm text-zinc-500">Confirm the recommendation, article title, and evidence before shaping the outline.</p></div>
 
-                        <div class="rounded-xl border p-4" :class="recommendedContentType === 'blog' ? 'border-teal-200 bg-teal-50' : 'border-amber-300 bg-amber-50'">
-                            <div class="flex flex-wrap items-center justify-between gap-3"><div><p class="text-xs font-bold uppercase tracking-wide" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-800'">SERP recommendation</p><p class="mt-1 font-bold text-zinc-950">Best companion asset: {{ recommendedContentType }}</p></div><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-zinc-700">{{ selectedTopic?.search_intent || 'mixed intent' }}</span></div>
-                            <div class="mt-3 grid grid-cols-2 gap-2 sm:grid-cols-4"><div v-for="fact in serpFacts" :key="fact.label" class="rounded-lg bg-white px-3 py-2 text-center ring-1 ring-black/5"><strong class="block text-lg text-zinc-950">{{ fact.value }}</strong><span class="text-[11px] font-bold uppercase tracking-wide text-zinc-500">{{ fact.label }}</span></div></div>
-                            <p class="mt-3 text-sm font-semibold text-zinc-700">{{ shortIntentExplanation }}</p>
-                            <p class="mt-2 text-sm font-semibold" :class="recommendedContentType === 'blog' ? 'text-teal-900' : 'text-amber-900'">A blog article will be generated using all valid SERP page types as evidence.</p>
+                        <div class="overflow-hidden rounded-2xl border shadow-sm" :class="recommendedContentType === 'blog' ? 'border-teal-200 bg-gradient-to-br from-teal-50 to-white' : 'border-amber-300 bg-gradient-to-br from-amber-50 to-white'">
+                            <div class="p-5 sm:p-6">
+                                <div class="flex flex-wrap items-start justify-between gap-4">
+                                    <div><p class="text-xs font-black uppercase tracking-[0.16em]" :class="recommendedContentType === 'blog' ? 'text-teal-700' : 'text-amber-800'">Best search opportunity</p><h3 class="mt-2 text-xl font-black text-zinc-950">{{ selectedTopic?.primary_keyword }}</h3><p class="mt-2 max-w-2xl text-sm font-semibold text-zinc-700">{{ opportunityRecommendation }}</p></div>
+                                    <div class="rounded-xl bg-white px-4 py-3 text-center shadow-sm ring-1 ring-black/5"><span class="block text-[11px] font-bold uppercase tracking-wide text-zinc-500">Recommended companion</span><strong class="mt-1 block text-lg capitalize" :class="recommendedContentType === 'blog' ? 'text-teal-800' : 'text-amber-800'">{{ recommendedContentType }}</strong></div>
+                                </div>
+                                <div class="mt-5 grid grid-cols-2 gap-2 sm:grid-cols-4"><div v-for="fact in serpFacts" :key="fact.label" class="rounded-lg bg-white px-3 py-2 text-center ring-1 ring-black/5"><strong class="block text-lg text-zinc-950">{{ fact.value }}</strong><span class="text-[11px] font-bold uppercase tracking-wide text-zinc-500">{{ fact.label }}</span></div></div>
+                                <div class="mt-4 flex flex-wrap gap-2"><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-zinc-700 ring-1 ring-black/5">{{ selectedTopic?.search_intent || 'mixed intent' }}</span><span class="rounded-full bg-white px-3 py-1 text-xs font-semibold text-zinc-600 ring-1 ring-black/5">{{ shortIntentExplanation }}</span></div>
+                            </div>
                         </div>
 
                         <div v-if="recommendedContentType !== 'blog'" class="rounded-xl border border-sky-200 bg-sky-50 p-4">
-                            <div class="flex flex-wrap items-start justify-between gap-3">
-                                <div><p class="text-xs font-black uppercase tracking-wide text-sky-700">{{ recommendedContentType }} opportunity</p><h3 class="mt-1 font-black text-zinc-950">{{ supportingAsset.exists_in_store ? 'Link to' : 'Create' }} “{{ supportingAsset.title }}”</h3></div>
-                                <span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-sky-800">{{ supportingAsset.exists_in_store ? 'Exists in store' : 'Not found in store' }}</span>
-                            </div>
+                            <div class="flex flex-wrap items-start justify-between gap-3"><div><p class="text-xs font-black uppercase tracking-wide text-sky-700">Supporting {{ recommendedContentType }}</p><h3 class="mt-1 font-black text-zinc-950">{{ supportingAsset.exists_in_store ? 'Link the blog to' : 'Also create' }} “{{ supportingAsset.title }}”</h3></div><span class="rounded-full bg-white px-3 py-1 text-xs font-bold text-sky-800">{{ supportingAsset.exists_in_store ? 'Verified in Shopify' : 'Not found in Shopify' }}</span></div>
                             <p class="mt-2 text-sm text-zinc-700">{{ supportingAsset.reason }}</p>
-                            <p class="mt-2 text-xs font-bold text-sky-900">Internal-link anchor: “{{ supportingAsset.internal_link_anchor }}”</p>
                         </div>
 
-                        <div v-if="selectedTopic?.response?.title_options?.length" class="rounded-xl border border-zinc-200 bg-zinc-50 p-4"><p class="text-sm font-bold text-zinc-800">Suggested evidence-based titles</p><div class="mt-3 flex flex-wrap gap-2"><button v-for="title in selectedTopic.response.title_options" :key="title" type="button" class="rounded-lg border bg-white px-3 py-2 text-left text-sm font-semibold transition" :class="outlineTitle === title ? 'border-teal-600 text-teal-800 ring-2 ring-teal-100' : 'border-zinc-200 text-zinc-700 hover:border-teal-300'" @click="outlineTitle = title">{{ title }}</button></div></div>
-                        <div><label class="text-sm font-bold text-zinc-800">Blog title</label><input v-model="outlineTitle" class="mt-2 !h-12 !rounded-xl !border-zinc-300 !px-4 !font-semibold" /></div>
+                        <div v-if="selectedTopic?.response?.title_options?.length" class="rounded-xl border border-zinc-200 bg-zinc-50 p-4"><p class="text-sm font-bold text-zinc-800">Suggested article titles</p><div class="mt-3 flex flex-wrap gap-2"><button v-for="title in selectedTopic.response.title_options" :key="title" type="button" class="rounded-lg border bg-white px-3 py-2 text-left text-sm font-semibold transition" :class="outlineTitle === title ? 'border-teal-600 text-teal-800 ring-2 ring-teal-100' : 'border-zinc-200 text-zinc-700 hover:border-teal-300'" @click="outlineTitle = title">{{ title }}</button></div></div>
+                        <div><label class="text-sm font-bold text-zinc-800">Selected blog title</label><input v-model="outlineTitle" class="mt-2 !h-12 !rounded-xl !border-zinc-300 !px-4 !font-semibold" /></div>
 
                         <div class="rounded-xl border border-zinc-200 bg-white">
-                            <div class="flex flex-wrap items-end justify-between gap-3 border-b border-zinc-200 px-4 py-3"><div><h3 class="font-bold text-zinc-950">First-page SERP references</h3><p class="mt-1 text-xs text-zinc-500">Valid search results remain visible even when page content could not be fetched.</p></div><span class="text-xs font-bold text-zinc-500">{{ selectedSourceUrls.length }} / {{ sources.length }} selected</span></div>
-                            <div v-if="sources.length" class="max-h-80 divide-y divide-zinc-100 overflow-y-auto">
+                            <div class="flex flex-wrap items-end justify-between gap-3 border-b border-zinc-200 px-4 py-3"><div><h3 class="font-bold text-zinc-950">First-page SERP references</h3><p class="mt-1 text-xs text-zinc-500">Select the evidence the article should use.</p></div><span class="text-xs font-bold text-zinc-500">{{ selectedSourceUrls.length }} / {{ sources.length }} selected</span></div>
+                            <div v-if="sources.length" class="max-h-72 divide-y divide-zinc-100 overflow-y-auto">
                                 <label v-for="(source, index) in sources" :key="source.url" class="flex cursor-pointer items-start gap-3 p-4 hover:bg-zinc-50">
                                     <input v-model="selectedSourceUrls" type="checkbox" :value="source.url" class="mt-1 size-4 rounded border-zinc-300 text-teal-700 focus:ring-teal-600" />
                                     <span class="mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-full bg-zinc-100 text-xs font-bold text-zinc-600">{{ index + 1 }}</span>
-                                    <div class="min-w-0 flex-1"><p class="truncate text-sm font-bold text-zinc-900">{{ source.title || source.site_name || source.domain }}</p><p class="mt-1 truncate text-xs font-semibold uppercase tracking-wide text-zinc-500">{{ source.site_name || source.domain }}<span v-if="source.site_name && source.domain"> · {{ source.domain }}</span></p><span class="mt-2 inline-flex rounded-full px-2 py-0.5 text-[11px] font-bold" :class="source.content_analyzed ? 'bg-emerald-100 text-emerald-800' : 'bg-zinc-100 text-zinc-600'">{{ source.content_analyzed ? 'Content analyzed' : 'Search result available' }}</span></div>
+                                    <div class="min-w-0 flex-1"><p class="truncate text-sm font-bold text-zinc-900">{{ source.title || source.site_name || source.domain }}</p><p class="mt-1 truncate text-xs font-semibold uppercase tracking-wide text-zinc-500">{{ source.site_name || source.domain }}<span v-if="source.site_name && source.domain"> · {{ source.domain }}</span></p></div>
                                     <a :href="source.url" target="_blank" rel="noopener" class="rounded-md p-1.5 text-zinc-400 hover:bg-white hover:text-teal-700" @click.stop><ExternalLink class="size-4" /></a>
                                 </label>
                             </div>
                             <div v-else class="p-5 text-sm text-amber-900"><p class="font-bold">No public reference pages are available.</p><p class="mt-1">{{ researchIssue || 'DataForSEO returned no organic pages for this keyword.' }}</p></div>
                         </div>
+
+                        <div class="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
+                            <div class="mb-4"><h3 class="font-black text-zinc-950">Search preview details</h3><p class="mt-1 text-sm text-zinc-500">These fields belong to the blog article, even when a collection or product is recommended.</p></div>
+                            <div class="space-y-4">
+                                <div><div class="flex justify-between gap-3"><label class="text-sm font-bold text-zinc-800">Meta title</label><span class="text-xs text-zinc-500">{{ metaTitle.length }}/70</span></div><input v-model="metaTitle" maxlength="70" class="mt-2 !h-11 !rounded-xl !border-zinc-300 !px-4" /></div>
+                                <div><div class="flex justify-between gap-3"><label class="text-sm font-bold text-zinc-800">Meta description</label><span class="text-xs text-zinc-500">{{ metaDescription.length }}/160</span></div><textarea v-model="metaDescription" maxlength="160" rows="3" class="mt-2 w-full rounded-xl border-zinc-300 px-4 py-3"></textarea></div>
+                                <div><label class="text-sm font-bold text-zinc-800">Article slug</label><div class="mt-2 flex items-center rounded-xl border border-zinc-300 bg-white px-4"><span class="text-sm text-zinc-400">/blogs/</span><input v-model="articleSlug" class="!h-11 min-w-0 flex-1 !border-0 !px-1 !shadow-none focus:!ring-0" @blur="articleSlug = slugify(articleSlug)" /></div></div>
+                            </div>
+                        </div>
+                        <div class="flex flex-wrap justify-between gap-3"><button class="btn btn-secondary" type="button" @click="currentStep = 1"><ArrowLeft class="size-4" /> Back to planner</button><button class="btn btn-primary" type="button" :disabled="!outlineTitle.trim() || !metaTitle.trim() || !metaDescription.trim() || !articleSlug.trim()" @click="currentStep = 3">Continue to outline <ArrowRight class="size-4" /></button></div>
+                    </section>
+
+                    <section v-else-if="currentStep === 3" class="space-y-6">
+                        <div><p class="text-xs font-bold uppercase tracking-[0.18em] text-teal-700">Step 3 · article structure</p><h2 class="mt-1 text-2xl font-bold text-zinc-950">Build the article outline</h2><p class="mt-1 text-sm text-zinc-500">Keep this screen focused on sections, key points, and real Shopify links.</p></div>
                         <div>
                             <div class="mb-3 flex flex-wrap items-center justify-between gap-3"><div><label class="text-sm font-bold text-zinc-800">Article sections & key points</label><p class="mt-1 text-xs text-zinc-500">Planned article length: <strong>{{ outlineWordCount.toLocaleString() }} words</strong></p></div><button type="button" class="text-sm font-bold text-teal-700" @click="addSection">+ Add section</button></div>
                             <div class="space-y-3">
@@ -601,23 +640,18 @@ onBeforeUnmount(stopProgress);
                                 </div>
                             </div>
                         </div>
-                        <div class="rounded-xl border border-zinc-200 bg-zinc-50 p-4">
-                            <div class="mb-4"><h3 class="font-black text-zinc-950">Search preview details</h3><p class="mt-1 text-sm text-zinc-500">Confirm these before the article is written.</p></div>
-                            <div class="space-y-4">
-                                <div><div class="flex justify-between gap-3"><label class="text-sm font-bold text-zinc-800">Meta title</label><span class="text-xs text-zinc-500">{{ metaTitle.length }}/70</span></div><input v-model="metaTitle" maxlength="70" class="mt-2 !h-11 !rounded-xl !border-zinc-300 !px-4" /></div>
-                                <div><div class="flex justify-between gap-3"><label class="text-sm font-bold text-zinc-800">Meta description</label><span class="text-xs text-zinc-500">{{ metaDescription.length }}/160</span></div><textarea v-model="metaDescription" maxlength="160" rows="3" class="mt-2 w-full rounded-xl border-zinc-300 px-4 py-3"></textarea></div>
-                                <div><label class="text-sm font-bold text-zinc-800">Article slug</label><div class="mt-2 flex items-center rounded-xl border border-zinc-300 bg-white px-4"><span class="text-sm text-zinc-400">/blogs/</span><input v-model="articleSlug" class="!h-11 min-w-0 flex-1 !border-0 !px-1 !shadow-none focus:!ring-0" @blur="articleSlug = slugify(articleSlug)" /></div></div>
-                            </div>
+                        <div v-if="verifiedInternalLinks.length" class="rounded-xl border border-emerald-200 bg-emerald-50 p-4">
+                            <div><h3 class="font-bold text-zinc-950">Verified Shopify links</h3><p class="mt-1 text-xs text-zinc-600">Only synced products and collections can be inserted into the article.</p></div>
+                            <div class="mt-3 flex flex-wrap gap-2"><a v-for="link in verifiedInternalLinks" :key="`${link.type}-${link.id}`" :href="link.url" target="_blank" rel="noopener" class="inline-flex items-center gap-2 rounded-full bg-white px-3 py-1.5 text-xs font-semibold text-emerald-800 ring-1 ring-emerald-200"><span class="capitalize">{{ link.type }}</span> · {{ link.title }} <ExternalLink class="size-3" /></a></div>
                         </div>
-                        <div class="rounded-xl bg-teal-50 p-4 text-sm text-teal-900"><strong>{{ selectedSourceUrls.length }}</strong> reference pages and your store profile will guide this article.</div>
-                        <div v-if="selectedTopic?.response?.internal_link_suggestions?.length" class="rounded-xl border border-zinc-200 bg-zinc-50 p-4"><h3 class="font-bold text-zinc-950">Suggested internal links</h3><div class="mt-3 flex flex-wrap gap-2"><span v-for="link in selectedTopic.response.internal_link_suggestions" :key="typeof link === 'string' ? link : link.url || link.title" class="rounded-full bg-white px-3 py-1.5 text-xs text-zinc-700 ring-1 ring-zinc-200">{{ typeof link === 'string' ? link : link.title || link.url }}</span></div></div>
-                        <div class="flex flex-wrap justify-between gap-3"><button class="btn btn-secondary" type="button" @click="currentStep = 1"><ArrowLeft class="size-4" /> Back to planner</button><button class="btn btn-primary" type="button" :disabled="!outlineTitle.trim() || !outlineSections.length || !metaTitle.trim() || !metaDescription.trim() || !articleSlug.trim()" @click="generateArticle"><Sparkles class="size-4" /> Generate blog post <ArrowRight class="size-4" /></button></div>
+                        <div v-else class="rounded-xl border border-zinc-200 bg-zinc-50 p-4 text-sm text-zinc-600"><strong class="text-zinc-900">No matching store link found.</strong> The article will not invent a product or collection URL.</div>
+                        <div class="flex flex-wrap justify-between gap-3"><button class="btn btn-secondary" type="button" @click="currentStep = 2"><ArrowLeft class="size-4" /> Back to brief</button><button class="btn btn-primary" type="button" :disabled="!outlineTitle.trim() || !outlineSections.length || !metaTitle.trim() || !metaDescription.trim() || !articleSlug.trim()" @click="generateArticle"><Sparkles class="size-4" /> Generate blog post <ArrowRight class="size-4" /></button></div>
                     </section>
 
                     <section v-else-if="isGeneratingArticle" class="mx-auto max-w-3xl py-4 sm:py-10">
                         <div class="mb-8 text-center"><div class="mx-auto flex size-14 items-center justify-center rounded-2xl bg-violet-50 text-violet-700"><FileText class="size-7" /></div><h2 class="mt-4 text-2xl font-black text-zinc-950">Writing your complete article</h2><p class="mt-2 text-sm text-zinc-500">You can see exactly what the system is working on while the body is created.</p></div>
                         <div class="space-y-3">
-                            <div v-for="(step, index) in articleSteps" :key="step.title" class="flex gap-4 rounded-xl border p-4" :class="index === articleStage ? 'border-violet-200 bg-violet-50' : index < articleStage ? 'border-zinc-200 bg-white' : 'border-zinc-100 bg-zinc-50 opacity-60'">
+                            <div v-for="(step, index) in generationActivities" :key="`${index}-${step.title}`" class="flex gap-4 rounded-xl border p-4" :class="index === articleStage ? 'border-violet-200 bg-violet-50' : index < articleStage ? 'border-zinc-200 bg-white' : 'border-zinc-100 bg-zinc-50 opacity-60'">
                                 <div class="flex size-8 shrink-0 items-center justify-center rounded-full" :class="index < articleStage ? 'bg-violet-700 text-white' : index === articleStage ? 'bg-white text-violet-700 ring-4 ring-violet-100' : 'bg-white text-zinc-400'"><Check v-if="index < articleStage" class="size-4" /><LoaderCircle v-else-if="index === articleStage" class="size-4 animate-spin" /><span v-else class="text-xs font-bold">{{ index + 1 }}</span></div>
                                 <div><p class="font-bold text-zinc-950">{{ step.title }}</p><p class="mt-1 text-sm text-zinc-500">{{ step.detail }}</p></div>
                             </div>
